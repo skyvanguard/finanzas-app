@@ -1,111 +1,189 @@
 import { openDB } from 'idb';
 import { getLocalDateTime } from '../utils/dateHelpers';
+import { APPLY, REVERT, accountIdsOf, applyTransaction, nextSubaccountId } from '../domain/ledger';
+import { DATA_STORES, SETTINGS_STORE, parseBackup } from '../domain/backup';
+import { DEFAULT_ACCOUNTS, DEFAULT_CATEGORIES } from './seedDefaults';
 
 export const DB_NAME = 'finanzas-db';
 export const DB_VERSION = 1;
 
-// Conexión abierta, compartida por todo el módulo.
-let dbInstance = null;
+const ALL_STORES = [...DATA_STORES, SETTINGS_STORE];
+const LEDGER_STORES = ['transactions', 'accounts'];
+const BUNDLED_BACKUP_URL = '/backup-data.json';
+const ACCOUNT_NOT_FOUND = 'Cuenta no encontrada';
 
 // ---------------------------------------------------------------------------
-// Conexión e inicialización
+// Conexión y transacciones
 // ---------------------------------------------------------------------------
 
-export const initDB = async () => {
-  if (dbInstance) return dbInstance;
+// Se cachea la promesa (no la conexión) para que dos pedidos simultáneos
+// compartan una sola apertura.
+let dbPromise = null;
 
-  dbInstance = await openDB(DB_NAME, DB_VERSION, {
-    upgrade(db) {
-      if (!db.objectStoreNames.contains('accounts')) {
-        const store = db.createObjectStore('accounts', { keyPath: 'id', autoIncrement: true });
-        store.createIndex('name', 'name');
-        store.createIndex('type', 'type');
-      }
-      if (!db.objectStoreNames.contains('categories')) {
-        const store = db.createObjectStore('categories', { keyPath: 'id', autoIncrement: true });
-        store.createIndex('name', 'name');
-        store.createIndex('type', 'type');
-      }
-      if (!db.objectStoreNames.contains('transactions')) {
-        const store = db.createObjectStore('transactions', { keyPath: 'id', autoIncrement: true });
-        store.createIndex('date', 'date');
-        store.createIndex('accountId', 'accountId');
-        store.createIndex('categoryId', 'categoryId');
-        store.createIndex('type', 'type');
-      }
-      if (!db.objectStoreNames.contains('loans')) {
-        const store = db.createObjectStore('loans', { keyPath: 'id', autoIncrement: true });
-        store.createIndex('name', 'name');
-        store.createIndex('dueDay', 'dueDay');
-      }
-      if (!db.objectStoreNames.contains('incomes')) {
-        const store = db.createObjectStore('incomes', { keyPath: 'id', autoIncrement: true });
-        store.createIndex('name', 'name');
-        store.createIndex('isFixed', 'isFixed');
-      }
-      if (!db.objectStoreNames.contains('settings')) {
-        db.createObjectStore('settings', { keyPath: 'key' });
-      }
-    },
+const createStores = (db) => {
+  if (!db.objectStoreNames.contains('accounts')) {
+    const store = db.createObjectStore('accounts', { keyPath: 'id', autoIncrement: true });
+    store.createIndex('name', 'name');
+    store.createIndex('type', 'type');
+  }
+  if (!db.objectStoreNames.contains('categories')) {
+    const store = db.createObjectStore('categories', { keyPath: 'id', autoIncrement: true });
+    store.createIndex('name', 'name');
+    store.createIndex('type', 'type');
+  }
+  if (!db.objectStoreNames.contains('transactions')) {
+    const store = db.createObjectStore('transactions', { keyPath: 'id', autoIncrement: true });
+    store.createIndex('date', 'date');
+    store.createIndex('accountId', 'accountId');
+    store.createIndex('categoryId', 'categoryId');
+    store.createIndex('type', 'type');
+  }
+  if (!db.objectStoreNames.contains('loans')) {
+    const store = db.createObjectStore('loans', { keyPath: 'id', autoIncrement: true });
+    store.createIndex('name', 'name');
+    store.createIndex('dueDay', 'dueDay');
+  }
+  if (!db.objectStoreNames.contains('incomes')) {
+    const store = db.createObjectStore('incomes', { keyPath: 'id', autoIncrement: true });
+    store.createIndex('name', 'name');
+    store.createIndex('isFixed', 'isFixed');
+  }
+  if (!db.objectStoreNames.contains(SETTINGS_STORE)) {
+    db.createObjectStore(SETTINGS_STORE, { keyPath: 'key' });
+  }
+};
+
+export const initDB = () => {
+  if (!dbPromise) {
+    dbPromise = openDB(DB_NAME, DB_VERSION, { upgrade: createStores }).catch((error) => {
+      dbPromise = null;
+      throw error;
+    });
+  }
+  return dbPromise;
+};
+
+export const getDB = () => initDB();
+
+const abortIfActive = (tx) => {
+  try {
+    tx.abort();
+  } catch {
+    // Ya terminó, o IndexedDB la abortó sola por el pedido que falló.
+  }
+};
+
+// Ejecuta `work` en una sola transacción: o se guarda todo o no se guarda nada.
+// `work` solo puede esperar pedidos de esa transacción (nada de fetch adentro).
+const runInTransaction = async (storeNames, work) => {
+  const db = await getDB();
+  const tx = db.transaction(storeNames, 'readwrite');
+  // El rechazo de tx.done se propaga por el await de abajo; esto solo evita
+  // el aviso de promesa sin manejar cuando la transacción se aborta.
+  tx.done.catch(() => {});
+  try {
+    const result = await work(tx);
+    await tx.done;
+    return result;
+  } catch (error) {
+    abortIfActive(tx);
+    throw error;
+  }
+};
+
+const markInitialized = (tx) => tx.objectStore(SETTINGS_STORE).put({ key: 'initialized', value: true });
+
+const addRecords = async (tx, records) => {
+  for (const store of DATA_STORES) {
+    for (const record of records[store]) await tx.objectStore(store).add(record);
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Siembra inicial, importar y recargar backup
+// ---------------------------------------------------------------------------
+
+const fetchBundledBackup = async () => {
+  const response = await fetch(BUNDLED_BACKUP_URL);
+  if (!response.ok) throw new Error('No se encontró el backup');
+  return parseBackup(await response.json());
+};
+
+// Siembra solo una base vacía y sin inicializar; si otro arranque ya lo hizo,
+// no hace nada. Así correrla dos veces da el mismo resultado.
+const seedEmptyDatabase = (records) =>
+  runInTransaction(ALL_STORES, async (tx) => {
+    const initialized = await tx.objectStore(SETTINGS_STORE).get('initialized');
+    const hasData =
+      (await tx.objectStore('accounts').count()) > 0 || (await tx.objectStore('transactions').count()) > 0;
+    if (!initialized?.value && !hasData) await addRecords(tx, records);
+    await markInitialized(tx);
   });
 
-  return dbInstance;
-};
-
-// Primera carga: intenta importar /backup-data.json; si no existe, crea datos por defecto.
+// Primera carga: importa /backup-data.json, o crea datos por defecto si no hay
+// backup descargable y válido. Si el backup existe pero no se puede guardar, el
+// error se propaga sin marcar la base como inicializada, para reintentar en el
+// próximo arranque en vez de quedarse para siempre con los datos por defecto.
 export const seedInitialData = async (db) => {
-  const initialized = await db.get('settings', 'initialized');
+  const initialized = await db.get(SETTINGS_STORE, 'initialized');
   if (initialized?.value) return;
 
+  let backup;
   try {
-    const response = await fetch('/backup-data.json');
-    if (response.ok) {
-      const backup = await response.json();
-      console.log('Cargando datos desde backup...');
-      for (const account of backup.accounts || []) await db.add('accounts', account);
-      for (const category of backup.categories || []) await db.add('categories', category);
-      for (const transaction of backup.transactions || []) await db.add('transactions', transaction);
-      for (const loan of backup.loans || []) await db.add('loans', loan);
-      for (const income of backup.incomes || []) await db.add('incomes', income);
-      await db.put('settings', { key: 'initialized', value: true });
-      console.log('Backup cargado exitosamente');
-      return;
-    }
-  } catch {
-    console.log('No se encontró backup, creando datos iniciales...');
+    backup = await fetchBundledBackup();
+  } catch (error) {
+    console.log('No se encontró backup, creando datos iniciales...', error);
+    await seedEmptyDatabase(parseBackup({ accounts: DEFAULT_ACCOUNTS, categories: DEFAULT_CATEGORIES }));
+    return;
   }
 
-  const defaultAccounts = [
-    { name: 'Efectivo', type: 'cash', balance: 0, color: '#00d09c', icon: 'banknote' },
-  ];
-  for (const account of defaultAccounts) await db.add('accounts', account);
-
-  const expenseCategories = [
-    { name: 'Alquiler', type: 'expense', icon: 'home', color: '#ef4444', isFixed: true },
-    { name: 'Servicios', type: 'expense', icon: 'zap', color: '#f97316', isFixed: true },
-    { name: 'Internet', type: 'expense', icon: 'wifi', color: '#f59e0b', isFixed: true },
-    { name: 'Teléfono', type: 'expense', icon: 'smartphone', color: '#eab308', isFixed: true },
-    { name: 'Supermercado', type: 'expense', icon: 'shopping-cart', color: '#22c55e', isFixed: false },
-    { name: 'Transporte', type: 'expense', icon: 'car', color: '#14b8a6', isFixed: false },
-    { name: 'Comida', type: 'expense', icon: 'utensils', color: '#f97316', isFixed: false },
-    { name: 'Salud', type: 'expense', icon: 'heart', color: '#ec4899', isFixed: false },
-    { name: 'Entretenimiento', type: 'expense', icon: 'tv', color: '#a855f7', isFixed: false },
-    { name: 'Otros', type: 'expense', icon: 'more-horizontal', color: '#64748b', isFixed: false },
-  ];
-  const incomeCategories = [
-    { name: 'Salario', type: 'income', icon: 'briefcase', color: '#22c55e', isFixed: true },
-    { name: 'Freelance', type: 'income', icon: 'code', color: '#3b82f6', isFixed: false },
-    { name: 'Ventas', type: 'income', icon: 'shopping-bag', color: '#10b981', isFixed: false },
-    { name: 'Otros ingresos', type: 'income', icon: 'plus-circle', color: '#06b6d4', isFixed: false },
-  ];
-  for (const category of [...expenseCategories, ...incomeCategories]) {
-    await db.add('categories', category);
-  }
-
-  await db.put('settings', { key: 'initialized', value: true });
+  console.log('Cargando datos desde backup...');
+  await seedEmptyDatabase(backup);
+  console.log('Backup cargado exitosamente');
 };
 
-export const getDB = async () => await initDB();
+// Reemplaza todos los datos en una sola transacción. Con `replaceSettings`
+// también reemplaza los ajustes; si no, conserva tema y fondo de pantalla.
+const replaceAllData = (backup, { replaceSettings }) =>
+  runInTransaction(ALL_STORES, async (tx) => {
+    const storesToClear = replaceSettings ? ALL_STORES : DATA_STORES;
+    for (const store of storesToClear) await tx.objectStore(store).clear();
+    await addRecords(tx, backup);
+    if (replaceSettings) {
+      for (const setting of backup.settings) await tx.objectStore(SETTINGS_STORE).put(setting);
+    }
+    await markInitialized(tx);
+  });
+
+// Reemplaza TODOS los datos y ajustes por los del JSON recibido. Valida el
+// archivo completo antes de borrar nada.
+export const importData = async (jsonString) => {
+  const backup = parseBackup(JSON.parse(jsonString));
+  await replaceAllData(backup, { replaceSettings: true });
+};
+
+// Vuelve a cargar el backup incluido en la app. Lo descarga y valida antes de
+// borrar nada, y conserva tema y fondo de pantalla.
+export const reloadFromBackup = async () => {
+  const backup = await fetchBundledBackup();
+  await replaceAllData(backup, { replaceSettings: false });
+  return true;
+};
+
+// Exporta todo leyendo en una sola transacción, para que saldos y movimientos
+// salgan de la misma foto aunque haya una escritura en curso.
+export const exportData = async () => {
+  const db = await getDB();
+  const tx = db.transaction(ALL_STORES, 'readonly');
+  const lists = await Promise.all(ALL_STORES.map((store) => tx.objectStore(store).getAll()));
+  await tx.done;
+  const data = {
+    ...Object.fromEntries(ALL_STORES.map((store, index) => [store, lists[index]])),
+    exportDate: getLocalDateTime(),
+    version: '1.1.0',
+  };
+  return JSON.stringify(data, null, 2);
+};
 
 // ---------------------------------------------------------------------------
 // Cuentas y subcuentas
@@ -121,53 +199,53 @@ export const addAccount = async (account) => {
   return db.add('accounts', { ...account, balance: account.balance || 0, createdAt: getLocalDateTime() });
 };
 
-export const updateAccount = async (id, updates) => {
-  const db = await getDB();
-  const account = await db.get('accounts', id);
-  if (account) {
+// Lee, cambia y guarda una cuenta en la misma transacción, para no pisar un
+// saldo que otro movimiento haya actualizado en el medio. `change` recibe la
+// cuenta guardada y devuelve { account, result }; sin cuenta devuelve null.
+const modifyAccount = (id, change) =>
+  runInTransaction(['accounts'], async (tx) => {
+    const store = tx.objectStore('accounts');
+    const stored = await store.get(id);
+    if (!stored) return null;
+    const { account, result } = change(stored);
+    if (account) await store.put(account);
+    return result;
+  });
+
+export const updateAccount = (id, updates) =>
+  modifyAccount(id, (account) => {
     const updated = { ...account, ...updates };
-    await db.put('accounts', updated);
-    return updated;
-  }
-  return null;
-};
+    return { account: updated, result: updated };
+  });
 
-// Agrega una subcuenta dentro de la cuenta; devuelve el id nuevo (local a esa cuenta).
-export const addSubaccount = async (accountId, subaccount) => {
-  const db = await getDB();
-  const account = await db.get('accounts', accountId);
-  if (account) {
-    if (!account.subaccounts) account.subaccounts = [];
-    const newId =
-      account.subaccounts.length > 0 ? Math.max(...account.subaccounts.map((sub) => sub.id)) + 1 : 1;
-    account.subaccounts.push({ ...subaccount, id: newId, createdAt: getLocalDateTime() });
-    await db.put('accounts', account);
-    return newId;
-  }
-  return null;
-};
+// Agrega una subcuenta y devuelve su id (local a la cuenta). El id nunca
+// repite uno que todavía usen movimientos de subcuentas borradas.
+export const addSubaccount = (accountId, subaccount) =>
+  runInTransaction(LEDGER_STORES, async (tx) => {
+    const accounts = tx.objectStore('accounts');
+    const account = await accounts.get(accountId);
+    if (!account) return null;
+    const id = nextSubaccountId(account, await tx.objectStore('transactions').getAll());
+    const subaccounts = [...(account.subaccounts || []), { ...subaccount, id, createdAt: getLocalDateTime() }];
+    await accounts.put({ ...account, subaccounts });
+    return id;
+  });
 
-export const updateSubaccount = async (accountId, subaccountId, updates) => {
-  const db = await getDB();
-  const account = await db.get('accounts', accountId);
-  if (account && account.subaccounts) {
-    const index = account.subaccounts.findIndex((sub) => sub.id === subaccountId);
-    if (index !== -1) {
-      account.subaccounts[index] = { ...account.subaccounts[index], ...updates };
-      await db.put('accounts', account);
-      return account.subaccounts[index];
-    }
-  }
-  return null;
-};
+export const updateSubaccount = async (accountId, subaccountId, updates) =>
+  (await modifyAccount(accountId, (account) => {
+    const current = account.subaccounts?.find((sub) => sub.id === subaccountId);
+    if (!current) return { account: null, result: null };
+    const updated = { ...current, ...updates };
+    const subaccounts = account.subaccounts.map((sub) => (sub.id === subaccountId ? updated : sub));
+    return { account: { ...account, subaccounts }, result: updated };
+  })) ?? null;
 
 export const deleteSubaccount = async (accountId, subaccountId) => {
-  const db = await getDB();
-  const account = await db.get('accounts', accountId);
-  if (account && account.subaccounts) {
-    account.subaccounts = account.subaccounts.filter((sub) => sub.id !== subaccountId);
-    await db.put('accounts', account);
-  }
+  await modifyAccount(accountId, (account) => {
+    if (!account.subaccounts) return { account: null, result: undefined };
+    const subaccounts = account.subaccounts.filter((sub) => sub.id !== subaccountId);
+    return { account: { ...account, subaccounts }, result: undefined };
+  });
 };
 
 export const deleteAccount = async (id) => {
@@ -206,45 +284,44 @@ export const deleteCategory = async (id) => {
 };
 
 // ---------------------------------------------------------------------------
-// Transacciones (ingresos, gastos y transferencias)
+// Movimientos (ingresos, gastos y transferencias)
 // ---------------------------------------------------------------------------
 
-// Guarda un ingreso o gasto y aplica el monto al saldo de la cuenta y de la subcuenta.
-// Cualquier tipo distinto de 'income' resta.
-export const addTransaction = async (transaction) => {
-  const db = await getDB();
-  const id = await db.add('transactions', { ...transaction, createdAt: getLocalDateTime() });
-  const account = await db.get('accounts', transaction.accountId);
+const isValidKey = (id) => id !== null && id !== undefined && !Number.isNaN(id);
 
-  if (account) {
-    const amount = Number(transaction.amount) || 0;
-    account.balance = Number(account.balance) || 0;
-    if (transaction.type === 'income') {
-      account.balance += amount;
-    } else {
-      account.balance -= amount;
-    }
-
-    if (transaction.subaccountId && account.subaccounts) {
-      const index = account.subaccounts.findIndex((sub) => sub.id === transaction.subaccountId);
-      if (index !== -1) {
-        account.subaccounts[index].allocated = Number(account.subaccounts[index].allocated) || 0;
-        if (transaction.type === 'income') {
-          account.subaccounts[index].allocated += amount;
-        } else {
-          account.subaccounts[index].allocated -= amount;
-        }
-      }
-    }
-
-    await db.put('accounts', account);
+// Lee las cuentas que tocan los movimientos; las que no existen quedan fuera.
+const loadAccounts = async (tx, transactions) => {
+  const store = tx.objectStore('accounts');
+  const ids = [...new Set(transactions.flatMap(accountIdsOf))].filter(isValidKey);
+  const accounts = new Map();
+  for (const id of ids) {
+    const account = await store.get(id);
+    if (account) accounts.set(id, account);
   }
-
-  return id;
+  return accounts;
 };
 
-// Lista transacciones filtradas, de la más reciente a la más antigua
-// (desempata por createdAt).
+// Un movimiento nuevo solo puede mover plata de cuentas que existen.
+const requireAccounts = (accounts, transaction) => {
+  if (!accountIdsOf(transaction).every((id) => accounts.has(id))) throw new Error(ACCOUNT_NOT_FOUND);
+};
+
+const saveAccounts = async (tx, accounts) => {
+  const store = tx.objectStore('accounts');
+  for (const account of accounts.values()) await store.put(account);
+};
+
+// Guarda un ingreso o gasto y aplica el monto a la cuenta y a la subcuenta.
+export const addTransaction = (transaction) =>
+  runInTransaction(LEDGER_STORES, async (tx) => {
+    const accounts = await loadAccounts(tx, [transaction]);
+    requireAccounts(accounts, transaction);
+    const id = await tx.objectStore('transactions').add({ ...transaction, createdAt: getLocalDateTime() });
+    await saveAccounts(tx, applyTransaction(accounts, transaction, APPLY));
+    return id;
+  });
+
+// Lista movimientos filtrados, del más reciente al más antiguo (desempata por createdAt).
 export const getTransactions = async (filters = {}) => {
   const db = await getDB();
   let transactions = await db.getAll('transactions');
@@ -261,242 +338,66 @@ export const getTransactions = async (filters = {}) => {
   });
 };
 
-// Revierte el efecto de la transacción en los saldos y luego la borra.
-export const deleteTransaction = async (id) => {
-  const db = await getDB();
-  const transaction = await db.get('transactions', id);
+// Revierte el efecto del movimiento en los saldos y lo borra. Las cuentas ya
+// borradas se ignoran, así que se puede borrar historial viejo.
+export const deleteTransaction = (id) =>
+  runInTransaction(LEDGER_STORES, async (tx) => {
+    const transactions = tx.objectStore('transactions');
+    const transaction = await transactions.get(id);
+    if (!transaction) return;
+    const accounts = await loadAccounts(tx, [transaction]);
+    await saveAccounts(tx, applyTransaction(accounts, transaction, REVERT));
+    await transactions.delete(id);
+  });
 
-  if (transaction) {
-    const amount = Number(transaction.amount) || 0;
-
-    if (transaction.type === 'transfer') {
-      const fromAccount = await db.get('accounts', transaction.fromAccountId);
-      const toAccount = await db.get('accounts', transaction.toAccountId);
-
-      if (fromAccount) {
-        fromAccount.balance = (Number(fromAccount.balance) || 0) + amount;
-        if (transaction.fromSubaccountId && fromAccount.subaccounts) {
-          const index = fromAccount.subaccounts.findIndex((sub) => sub.id === transaction.fromSubaccountId);
-          if (index !== -1) {
-            fromAccount.subaccounts[index].allocated =
-              (Number(fromAccount.subaccounts[index].allocated) || 0) + amount;
-          }
-        }
-        await db.put('accounts', fromAccount);
-      }
-
-      if (toAccount) {
-        toAccount.balance = (Number(toAccount.balance) || 0) - amount;
-        if (transaction.toSubaccountId && toAccount.subaccounts) {
-          const index = toAccount.subaccounts.findIndex((sub) => sub.id === transaction.toSubaccountId);
-          if (index !== -1) {
-            toAccount.subaccounts[index].allocated =
-              (Number(toAccount.subaccounts[index].allocated) || 0) - amount;
-          }
-        }
-        await db.put('accounts', toAccount);
-      }
-    } else {
-      const account = await db.get('accounts', transaction.accountId);
-
-      if (account) {
-        account.balance = Number(account.balance) || 0;
-        if (transaction.type === 'income') {
-          account.balance -= amount;
-        } else {
-          account.balance += amount;
-        }
-
-        if (transaction.subaccountId && account.subaccounts) {
-          const index = account.subaccounts.findIndex((sub) => sub.id === transaction.subaccountId);
-          if (index !== -1) {
-            account.subaccounts[index].allocated = Number(account.subaccounts[index].allocated) || 0;
-            if (transaction.type === 'income') {
-              account.subaccounts[index].allocated -= amount;
-            } else {
-              account.subaccounts[index].allocated += amount;
-            }
-          }
-        }
-
-        await db.put('accounts', account);
-      }
-    }
-
-    await db.delete('transactions', id);
-  }
-};
-
-// Revierte el efecto de la versión guardada, aplica el de la versión editada
-// ({ ...guardada, ...updates }) y guarda la transacción.
-export const updateTransaction = async (id, updates) => {
-  const db = await getDB();
-  const oldTransaction = await db.get('transactions', id);
-  if (!oldTransaction) return null;
-
-  // 1) Revertir la transacción original
-  const oldAmount = Number(oldTransaction.amount) || 0;
-
-  if (oldTransaction.type === 'transfer') {
-    const fromAccount = await db.get('accounts', oldTransaction.fromAccountId);
-    const toAccount = await db.get('accounts', oldTransaction.toAccountId);
-
-    if (fromAccount) {
-      fromAccount.balance = (Number(fromAccount.balance) || 0) + oldAmount;
-      if (oldTransaction.fromSubaccountId && fromAccount.subaccounts) {
-        const index = fromAccount.subaccounts.findIndex((sub) => sub.id === oldTransaction.fromSubaccountId);
-        if (index !== -1) {
-          fromAccount.subaccounts[index].allocated =
-            (Number(fromAccount.subaccounts[index].allocated) || 0) + oldAmount;
-        }
-      }
-      await db.put('accounts', fromAccount);
-    }
-
-    if (toAccount) {
-      toAccount.balance = (Number(toAccount.balance) || 0) - oldAmount;
-      if (oldTransaction.toSubaccountId && toAccount.subaccounts) {
-        const index = toAccount.subaccounts.findIndex((sub) => sub.id === oldTransaction.toSubaccountId);
-        if (index !== -1) {
-          toAccount.subaccounts[index].allocated =
-            (Number(toAccount.subaccounts[index].allocated) || 0) - oldAmount;
-        }
-      }
-      await db.put('accounts', toAccount);
-    }
-  } else {
-    const account = await db.get('accounts', oldTransaction.accountId);
-
-    if (account) {
-      account.balance = Number(account.balance) || 0;
-      if (oldTransaction.type === 'income') {
-        account.balance -= oldAmount;
-      } else {
-        account.balance += oldAmount;
-      }
-
-      if (oldTransaction.subaccountId && account.subaccounts) {
-        const index = account.subaccounts.findIndex((sub) => sub.id === oldTransaction.subaccountId);
-        if (index !== -1) {
-          account.subaccounts[index].allocated = Number(account.subaccounts[index].allocated) || 0;
-          if (oldTransaction.type === 'income') {
-            account.subaccounts[index].allocated -= oldAmount;
-          } else {
-            account.subaccounts[index].allocated += oldAmount;
-          }
-        }
-      }
-
-      await db.put('accounts', account);
-    }
-  }
-
-  // 2) Aplicar la transacción editada
-  const newTransaction = { ...oldTransaction, ...updates };
-  const newAmount = Number(newTransaction.amount) || 0;
-
-  if (newTransaction.type === 'transfer') {
-    const fromAccount = await db.get('accounts', newTransaction.fromAccountId);
-    const toAccount = await db.get('accounts', newTransaction.toAccountId);
-
-    if (fromAccount) {
-      fromAccount.balance = (Number(fromAccount.balance) || 0) - newAmount;
-      if (newTransaction.fromSubaccountId && fromAccount.subaccounts) {
-        const index = fromAccount.subaccounts.findIndex((sub) => sub.id === newTransaction.fromSubaccountId);
-        if (index !== -1) {
-          fromAccount.subaccounts[index].allocated =
-            (Number(fromAccount.subaccounts[index].allocated) || 0) - newAmount;
-        }
-      }
-      await db.put('accounts', fromAccount);
-    }
-
-    if (toAccount) {
-      toAccount.balance = (Number(toAccount.balance) || 0) + newAmount;
-      if (newTransaction.toSubaccountId && toAccount.subaccounts) {
-        const index = toAccount.subaccounts.findIndex((sub) => sub.id === newTransaction.toSubaccountId);
-        if (index !== -1) {
-          toAccount.subaccounts[index].allocated =
-            (Number(toAccount.subaccounts[index].allocated) || 0) + newAmount;
-        }
-      }
-      await db.put('accounts', toAccount);
-    }
-  } else {
-    const account = await db.get('accounts', newTransaction.accountId);
-
-    if (account) {
-      account.balance = Number(account.balance) || 0;
-      if (newTransaction.type === 'income') {
-        account.balance += newAmount;
-      } else {
-        account.balance -= newAmount;
-      }
-
-      if (newTransaction.subaccountId && account.subaccounts) {
-        const index = account.subaccounts.findIndex((sub) => sub.id === newTransaction.subaccountId);
-        if (index !== -1) {
-          account.subaccounts[index].allocated = Number(account.subaccounts[index].allocated) || 0;
-          if (newTransaction.type === 'income') {
-            account.subaccounts[index].allocated += newAmount;
-          } else {
-            account.subaccounts[index].allocated -= newAmount;
-          }
-        }
-      }
-
-      await db.put('accounts', account);
-    }
-  }
-
-  await db.put('transactions', newTransaction);
-  return newTransaction;
-};
+// Revierte la versión guardada, aplica la editada ({ ...guardada, ...updates })
+// y guarda el movimiento, todo junto. Si la edición lo pasa a otra cuenta, esa
+// cuenta tiene que existir; la cuenta original puede estar borrada (historial).
+export const updateTransaction = (id, updates) =>
+  runInTransaction(LEDGER_STORES, async (tx) => {
+    const transactions = tx.objectStore('transactions');
+    const previous = await transactions.get(id);
+    if (!previous) return null;
+    const updated = { ...previous, ...updates, id: previous.id };
+    const accounts = await loadAccounts(tx, [previous, updated]);
+    const previousIds = accountIdsOf(previous);
+    const newIds = accountIdsOf(updated).filter((accountId) => !previousIds.includes(accountId));
+    if (!newIds.every((accountId) => accounts.has(accountId))) throw new Error(ACCOUNT_NOT_FOUND);
+    const reverted = applyTransaction(accounts, previous, REVERT);
+    await saveAccounts(tx, applyTransaction(reverted, updated, APPLY));
+    await transactions.put(updated);
+    return updated;
+  });
 
 // Transferencia entre dos cuentas distintas (opcionalmente entre subcuentas).
-// Devuelve el id de la transacción creada.
-export const addTransfer = async (transfer) => {
-  const db = await getDB();
-  const fromAccount = await db.get('accounts', transfer.fromAccountId);
-  const toAccount = await db.get('accounts', transfer.toAccountId);
+// Devuelve el id del movimiento creado.
+export const addTransfer = (transfer) =>
+  runInTransaction(LEDGER_STORES, async (tx) => {
+    const store = tx.objectStore('accounts');
+    const fromAccount = await store.get(transfer.fromAccountId);
+    const toAccount = await store.get(transfer.toAccountId);
+    if (!fromAccount || !toAccount) throw new Error(ACCOUNT_NOT_FOUND);
+    if (transfer.fromAccountId === transfer.toAccountId) throw new Error('Las cuentas deben ser diferentes');
 
-  if (!fromAccount || !toAccount) throw new Error('Cuenta no encontrada');
-  if (transfer.fromAccountId === transfer.toAccountId) throw new Error('Las cuentas deben ser diferentes');
-
-  const id = await db.add('transactions', {
-    type: 'transfer',
-    amount: transfer.amount,
-    description: transfer.description || `Transferencia a ${toAccount.name}`,
-    fromAccountId: transfer.fromAccountId,
-    toAccountId: transfer.toAccountId,
-    fromSubaccountId: transfer.fromSubaccountId || null,
-    toSubaccountId: transfer.toSubaccountId || null,
-    date: transfer.date,
-    createdAt: getLocalDateTime(),
+    const record = {
+      type: 'transfer',
+      amount: transfer.amount,
+      description: transfer.description || `Transferencia a ${toAccount.name}`,
+      fromAccountId: transfer.fromAccountId,
+      toAccountId: transfer.toAccountId,
+      fromSubaccountId: transfer.fromSubaccountId || null,
+      toSubaccountId: transfer.toSubaccountId || null,
+      date: transfer.date,
+      createdAt: getLocalDateTime(),
+    };
+    const id = await tx.objectStore('transactions').add(record);
+    const accounts = new Map([
+      [transfer.fromAccountId, fromAccount],
+      [transfer.toAccountId, toAccount],
+    ]);
+    await saveAccounts(tx, applyTransaction(accounts, record, APPLY));
+    return id;
   });
-  const amount = Number(transfer.amount) || 0;
-
-  fromAccount.balance = (Number(fromAccount.balance) || 0) - amount;
-  toAccount.balance = (Number(toAccount.balance) || 0) + amount;
-
-  if (transfer.fromSubaccountId && fromAccount.subaccounts) {
-    const index = fromAccount.subaccounts.findIndex((sub) => sub.id === transfer.fromSubaccountId);
-    if (index !== -1) {
-      fromAccount.subaccounts[index].allocated = (Number(fromAccount.subaccounts[index].allocated) || 0) - amount;
-    }
-  }
-
-  if (transfer.toSubaccountId && toAccount.subaccounts) {
-    const index = toAccount.subaccounts.findIndex((sub) => sub.id === transfer.toSubaccountId);
-    if (index !== -1) {
-      toAccount.subaccounts[index].allocated = (Number(toAccount.subaccounts[index].allocated) || 0) + amount;
-    }
-  }
-
-  await db.put('accounts', fromAccount);
-  await db.put('accounts', toAccount);
-  return id;
-};
 
 // ---------------------------------------------------------------------------
 // Préstamos
@@ -532,16 +433,31 @@ export const editLoan = async (id, data) => {
   return null;
 };
 
-// Suma una cuota pagada si quedan cuotas pendientes. No mueve saldos.
-export const updateLoanPayment = async (id) => {
-  const db = await getDB();
-  const loan = await db.get('loans', id);
-  if (loan && loan.paidInstallments < loan.totalInstallments) {
-    loan.paidInstallments += 1;
-    await db.put('loans', loan);
-  }
-  return loan;
-};
+// Paga la próxima cuota: registra el gasto en la cuenta elegida, lo descuenta
+// y suma la cuota pagada, todo en una sola operación. Devuelve el id del gasto.
+export const payLoanInstallment = (loanId, { accountId, subaccountId = null, date }) =>
+  runInTransaction([...LEDGER_STORES, 'loans'], async (tx) => {
+    const loans = tx.objectStore('loans');
+    const loan = await loans.get(loanId);
+    if (!loan) throw new Error('Préstamo no encontrado');
+    if (loan.paidInstallments >= loan.totalInstallments) throw new Error('El préstamo ya está pagado');
+
+    const payment = {
+      type: 'expense',
+      amount: loan.monthlyPayment,
+      description: `Cuota ${loan.paidInstallments + 1}/${loan.totalInstallments} - ${loan.name}`,
+      accountId,
+      subaccountId,
+      categoryId: null,
+      date,
+    };
+    const accounts = await loadAccounts(tx, [payment]);
+    requireAccounts(accounts, payment);
+    const id = await tx.objectStore('transactions').add({ ...payment, createdAt: getLocalDateTime() });
+    await saveAccounts(tx, applyTransaction(accounts, payment, APPLY));
+    await loans.put({ ...loan, paidInstallments: loan.paidInstallments + 1 });
+    return id;
+  });
 
 export const deleteLoan = async (id) => {
   const db = await getDB();
@@ -554,56 +470,14 @@ export const deleteLoan = async (id) => {
 
 // Totales de ingresos y gastos del mes (`month` de 1 a 12).
 export const getMonthlyStats = async (year, month) => {
-  await getDB();
   const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
   const endDate = `${year}-${String(month).padStart(2, '0')}-31`;
   const transactions = await getTransactions({ startDate, endDate });
-  const income = transactions
-    .filter((tx) => tx.type === 'income')
-    .reduce((sum, tx) => sum + tx.amount, 0);
-  const expenses = transactions
-    .filter((tx) => tx.type === 'expense')
-    .reduce((sum, tx) => sum + tx.amount, 0);
+  const totalOf = (type) =>
+    transactions.filter((tx) => tx.type === type).reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+  const income = totalOf('income');
+  const expenses = totalOf('expense');
   return { income, expenses, balance: income - expenses, transactionCount: transactions.length };
-};
-
-// ---------------------------------------------------------------------------
-// Exportar / importar
-// ---------------------------------------------------------------------------
-
-export const exportData = async () => {
-  const db = await getDB();
-  const data = {
-    accounts: await db.getAll('accounts'),
-    categories: await db.getAll('categories'),
-    transactions: await db.getAll('transactions'),
-    loans: await db.getAll('loans'),
-    incomes: await db.getAll('incomes'),
-    settings: await db.getAll('settings'),
-    exportDate: getLocalDateTime(),
-    version: '1.1.0',
-  };
-  return JSON.stringify(data, null, 2);
-};
-
-// Reemplaza TODOS los datos por los del JSON recibido.
-export const importData = async (jsonString) => {
-  const db = await getDB();
-  const data = JSON.parse(jsonString);
-  const storeNames = ['accounts', 'categories', 'transactions', 'loans', 'incomes', 'settings'];
-
-  for (const storeName of storeNames) {
-    const tx = db.transaction(storeName, 'readwrite');
-    await tx.objectStore(storeName).clear();
-    await tx.done;
-  }
-
-  for (const account of data.accounts || []) await db.add('accounts', account);
-  for (const category of data.categories || []) await db.add('categories', category);
-  for (const transaction of data.transactions || []) await db.add('transactions', transaction);
-  for (const loan of data.loans || []) await db.add('loans', loan);
-  for (const income of data.incomes || []) await db.add('incomes', income);
-  for (const setting of data.settings || []) await db.put('settings', setting);
 };
 
 // ---------------------------------------------------------------------------
@@ -612,54 +486,24 @@ export const importData = async (jsonString) => {
 
 export const getTheme = async () => {
   const db = await getDB();
-  const theme = await db.get('settings', 'theme');
+  const theme = await db.get(SETTINGS_STORE, 'theme');
   return theme?.value || { primary: '#8b5cf6', income: '#00d09c', expense: '#ff6b6b', transfer: '#8b5cf6' };
 };
 
 export const saveTheme = async (theme) => {
   const db = await getDB();
-  await db.put('settings', { key: 'theme', value: theme });
+  await db.put(SETTINGS_STORE, { key: 'theme', value: theme });
   return theme;
 };
 
 export const getWallpaper = async () => {
   const db = await getDB();
-  const wallpaper = await db.get('settings', 'wallpaper');
+  const wallpaper = await db.get(SETTINGS_STORE, 'wallpaper');
   return wallpaper?.value || { image: null, brightness: 50 };
 };
 
 export const saveWallpaper = async (wallpaper) => {
   const db = await getDB();
-  await db.put('settings', { key: 'wallpaper', value: wallpaper });
+  await db.put(SETTINGS_STORE, { key: 'wallpaper', value: wallpaper });
   return wallpaper;
-};
-
-// ---------------------------------------------------------------------------
-// Restaurar desde /backup-data.json
-// ---------------------------------------------------------------------------
-
-// Borra todos los datos y vuelve a cargar el backup incluido en la app.
-export const reloadFromBackup = async () => {
-  dbInstance = null;
-  const db = await getDB();
-  const storeNames = ['accounts', 'categories', 'transactions', 'loans', 'incomes', 'settings'];
-
-  for (const storeName of storeNames) {
-    const tx = db.transaction(storeName, 'readwrite');
-    await tx.objectStore(storeName).clear();
-    await tx.done;
-  }
-
-  const response = await fetch('/backup-data.json');
-  if (!response.ok) throw new Error('No se encontró el backup');
-  const backup = await response.json();
-
-  for (const account of backup.accounts || []) await db.add('accounts', account);
-  for (const category of backup.categories || []) await db.add('categories', category);
-  for (const transaction of backup.transactions || []) await db.add('transactions', transaction);
-  for (const loan of backup.loans || []) await db.add('loans', loan);
-  for (const income of backup.incomes || []) await db.add('incomes', income);
-
-  await db.put('settings', { key: 'initialized', value: true });
-  return true;
 };

@@ -12,7 +12,7 @@ import {
   Trash2,
   TriangleAlert,
 } from 'lucide-react';
-import { addLoan, addTransaction, deleteLoan, editLoan, updateLoanPayment } from '../db/database';
+import { addLoan, deleteLoan, editLoan, payLoanInstallment } from '../db/database';
 import { getAccountName } from '../utils/dataHelpers';
 import { getDaysUntil } from '../utils/dateHelpers';
 import { fmt, fmtInput, parseAmount } from '../utils/formatting';
@@ -60,7 +60,10 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
   const openPaymentModal = (loan) => {
     if (loan.paidInstallments >= loan.totalInstallments) return;
     setPayingLoan(loan);
-    setPaymentAccountId(loan.accountId || accounts[0]?.id || '');
+    // La cuenta guardada en el préstamo puede haberse borrado: preseleccionarla
+    // dejaría el desplegable mostrando otra cuenta mientras el pago va a la borrada.
+    const loanAccountExists = accounts.some((account) => account.id === loan.accountId);
+    setPaymentAccountId(loanAccountExists ? loan.accountId : accounts[0]?.id || '');
     setPaymentSubaccountId('');
   };
 
@@ -75,16 +78,11 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
     if (!payingLoan) return;
     setProcessingId(payingLoan.id);
     try {
-      await addTransaction({
-        type: 'expense',
-        amount: payingLoan.monthlyPayment,
-        description: `Cuota ${payingLoan.paidInstallments + 1}/${payingLoan.totalInstallments} - ${payingLoan.name}`,
+      await payLoanInstallment(payingLoan.id, {
         accountId: Number(paymentAccountId),
         subaccountId: paymentSubaccountId ? Number(paymentSubaccountId) : null,
-        categoryId: null,
         date: format(new Date(), 'yyyy-MM-dd'),
       });
-      await updateLoanPayment(payingLoan.id);
       setPayingLoan(null);
       onRefresh();
     } catch (error) {
