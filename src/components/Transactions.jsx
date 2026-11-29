@@ -1,0 +1,526 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  PenLine,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
+import { deleteTransaction, getTransactions, updateTransaction } from '../db/database';
+import { getAccountName, getCategoryById, groupByDate } from '../utils/dataHelpers';
+import { fmt, fmtInput, parseAmount } from '../utils/formatting';
+import { FormModal } from './FormModal';
+
+// Lista de movimientos de un mes, agrupados por día, con filtro por tipo,
+// navegación entre meses, edición y borrado.
+export default function Transactions({ accounts, categories, onRefresh, showBalance, toggleBalance }) {
+  const [transactions, setTransactions] = useState([]);
+  const [currentDate, setCurrentDate] = useState(new Date());
+  const [filter, setFilter] = useState('all');
+  const [editingTransaction, setEditingTransaction] = useState(null);
+  const monthLabel = currentDate.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+
+  useEffect(() => {
+    loadTransactions();
+  }, [currentDate]);
+
+  const loadTransactions = async () => {
+    const year = currentDate.getFullYear();
+    const month = currentDate.getMonth() + 1;
+    const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
+    const endDate = `${year}-${String(month).padStart(2, '0')}-31`;
+    const monthTransactions = await getTransactions({ startDate, endDate });
+    setTransactions(monthTransactions);
+  };
+
+  const groupedTransactions = useMemo(() => {
+    const filtered = filter === 'all' ? transactions : transactions.filter((transaction) => transaction.type === filter);
+    return groupByDate(filtered);
+  }, [transactions, filter]);
+
+  const sortedDates = Object.keys(groupedTransactions).sort((a, b) => new Date(b) - new Date(a));
+
+  const handleDelete = async (id) => {
+    if (confirm('¿Eliminar esta transacción?')) {
+      await deleteTransaction(id);
+      loadTransactions();
+      if (onRefresh) onRefresh();
+    }
+  };
+
+  const changeMonth = (delta) => {
+    const newDate = new Date(currentDate);
+    newDate.setMonth(newDate.getMonth() + delta);
+    setCurrentDate(newDate);
+  };
+
+  // Totales del mes completo (no dependen del filtro activo).
+  const totals = useMemo(() => {
+    const income = transactions
+      .filter((transaction) => transaction.type === 'income')
+      .reduce((sum, transaction) => sum + transaction.amount, 0);
+    const expense = transactions
+      .filter((transaction) => transaction.type === 'expense')
+      .reduce((sum, transaction) => sum + transaction.amount, 0);
+    const transfers = transactions
+      .filter((transaction) => transaction.type === 'transfer')
+      .reduce((sum, transaction) => sum + transaction.amount, 0);
+    return { income, expense, transfers };
+  }, [transactions]);
+
+  // Encabezado de cada grupo: "Hoy", "Ayer" o el día de la semana con fecha.
+  const formatDateHeader = (dateString) => {
+    const date = new Date(dateString + 'T12:00:00');
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+    if (date.toDateString() === today.toDateString()) return 'Hoy';
+    if (date.toDateString() === yesterday.toDateString()) return 'Ayer';
+    return date.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'short' });
+  };
+
+  const getTypeIcon = (type) => {
+    switch (type) {
+      case 'income':
+        return <TrendingUp size={18} className="text-[#00d09c]" />;
+      case 'expense':
+        return <TrendingDown size={18} className="text-[#ff6b6b]" />;
+      case 'transfer':
+        return <ArrowLeftRight size={18} className="text-[#8b5cf6]" />;
+      default:
+        return null;
+    }
+  };
+
+  const getTypeBackground = (type) => {
+    switch (type) {
+      case 'income':
+        return '#00d09c15';
+      case 'expense':
+        return '#ff6b6b15';
+      case 'transfer':
+        return '#8b5cf615';
+      default:
+        return '#26262615';
+    }
+  };
+
+  const getTypeColor = (type) => {
+    switch (type) {
+      case 'income':
+        return 'text-[#00d09c]';
+      case 'expense':
+        return 'text-[#ff6b6b]';
+      case 'transfer':
+        return 'text-[#8b5cf6]';
+      default:
+        return 'text-white';
+    }
+  };
+
+  const getSubaccountName = (transaction) => {
+    if (!transaction.subaccountId) return null;
+    const account = accounts.find((acc) => acc.id === transaction.accountId);
+    return (
+      (account?.subaccounts && account.subaccounts.find((sub) => sub.id === transaction.subaccountId)?.name) || null
+    );
+  };
+
+  const handleEdit = (transaction) => {
+    setEditingTransaction(transaction);
+  };
+
+  const handleSaveEdit = async (updates) => {
+    await updateTransaction(editingTransaction.id, updates);
+    setEditingTransaction(null);
+    loadTransactions();
+    if (onRefresh) onRefresh();
+  };
+
+  return (
+    <div className="space-y-4 fade-in-up" style={{ paddingBottom: '120px' }}>
+      <div className="flex items-center justify-between pt-2">
+        <button onClick={() => changeMonth(-1)} className="p-3 text-[#666] bg-[#1a1a1a] rounded-xl">
+          <ChevronLeft size={20} />
+        </button>
+        <div className="text-center">
+          <p className="text-white text-lg font-semibold capitalize">{monthLabel}</p>
+          <p className="text-white/60 text-xs">{transactions.length} movimientos</p>
+        </div>
+        <div className="flex items-center gap-1">
+          <button onClick={toggleBalance} className="p-3 text-[#666]">
+            {showBalance ? <Eye size={20} /> : <EyeOff size={20} />}
+          </button>
+          <button onClick={() => changeMonth(1)} className="p-3 text-[#666] bg-[#1a1a1a] rounded-xl">
+            <ChevronRight size={20} />
+          </button>
+        </div>
+      </div>
+
+      <div className="bg-[#1a1a1a] rounded-xl divide-y divide-[#262626]">
+        <div className="flex gap-1.5 p-2">
+          <div className="flex-1 p-2 text-center">
+            <p className="text-[#00d09c] font-bold text-xs">{showBalance ? fmt(totals.income) : '••••'}</p>
+            <p className="text-white/60 text-[10px]">Ingresos</p>
+          </div>
+          <div className="flex-1 p-2 text-center">
+            <p className="text-[#ff6b6b] font-bold text-xs">{showBalance ? fmt(totals.expense) : '••••'}</p>
+            <p className="text-white/60 text-[10px]">Gastos</p>
+          </div>
+          <div className="flex-1 p-2 text-center">
+            <p className="text-[#8b5cf6] font-bold text-xs">{showBalance ? fmt(totals.transfers) : '••••'}</p>
+            <p className="text-white/60 text-[10px]">Transf.</p>
+          </div>
+        </div>
+        <div className="flex gap-1 p-1">
+          {[
+            { id: 'all', label: 'Todos' },
+            { id: 'expense', label: 'Gastos' },
+            { id: 'income', label: 'Ingresos' },
+            { id: 'transfer', label: 'Transf.' },
+          ].map((option) => (
+            <button
+              key={option.id}
+              onClick={() => setFilter(option.id)}
+              className={`flex-1 py-2 rounded-lg text-xs font-medium transition-all ${filter === option.id ? 'bg-[#8b5cf6] text-white' : 'text-[#666]'}`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {sortedDates.length === 0 ? (
+        <div className="bg-[#1a1a1a] rounded-2xl p-8 text-center">
+          <Calendar size={40} className="text-[#333] mx-auto mb-3" />
+          <p className="text-[#666]">Sin movimientos este mes</p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {sortedDates.map((date) => (
+            <div key={date}>
+              <div className="flex items-center justify-between mb-2 px-1">
+                <p className="text-white text-xs uppercase tracking-wider capitalize font-semibold">
+                  {formatDateHeader(date)}
+                </p>
+                <p className="text-white/60 text-xs">{groupedTransactions[date].length} mov.</p>
+              </div>
+              <div className="bg-[#1a1a1a] rounded-xl divide-y divide-[#262626]">
+                {groupedTransactions[date].map((transaction) => {
+                  const category = getCategoryById(categories, transaction.categoryId);
+                  const isTransfer = transaction.type === 'transfer';
+                  const subaccountName = getSubaccountName(transaction);
+                  return (
+                    <div key={transaction.id} className="p-3">
+                      <div className="flex items-start gap-3">
+                        <div
+                          className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                          style={{ background: getTypeBackground(transaction.type) }}
+                        >
+                          {getTypeIcon(transaction.type)}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-white text-sm font-medium truncate pr-1">
+                            {transaction.description ||
+                              category?.name ||
+                              (isTransfer ? 'Transferencia' : 'Sin descripción')}
+                          </p>
+                          <p className="text-[#555] text-xs truncate">
+                            {isTransfer ? (
+                              <>
+                                {getAccountName(accounts, transaction.fromAccountId)} → {getAccountName(accounts, transaction.toAccountId)}
+                              </>
+                            ) : (
+                              <>
+                                {getAccountName(accounts, transaction.accountId)}
+                                {subaccountName && ` › ${subaccountName}`}
+                                {category && ` • ${category.name}`}
+                              </>
+                            )}
+                          </p>
+                        </div>
+                        <div className="flex flex-col items-end shrink-0">
+                          <p className={`font-semibold text-sm ${getTypeColor(transaction.type)}`}>
+                            {showBalance
+                              ? `${transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '-' : ''}${fmt(transaction.amount)}`
+                              : '••••'}
+                          </p>
+                          <div className="flex items-center gap-0.5 mt-0.5">
+                            <button
+                              onClick={() => handleEdit(transaction)}
+                              className="p-1 text-[#8b5cf6]/70 active:text-[#8b5cf6]"
+                            >
+                              <PenLine size={14} />
+                            </button>
+                            <button
+                              onClick={() => handleDelete(transaction.id)}
+                              className="p-1 text-[#ff6b6b]/70 active:text-[#ff6b6b]"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {editingTransaction && (
+        <EditTransactionModal
+          transaction={editingTransaction}
+          accounts={accounts}
+          categories={categories}
+          onClose={() => setEditingTransaction(null)}
+          onSave={handleSaveEdit}
+        />
+      )}
+    </div>
+  );
+}
+
+// Modal "Editar movimiento": arma el objeto de cambios y lo entrega a `onSave`.
+function EditTransactionModal({ transaction, accounts, categories, onClose, onSave }) {
+  const [type, setType] = useState(transaction.type);
+  const [amount, setAmount] = useState(String(transaction.amount));
+  const [description, setDescription] = useState(transaction.description || '');
+  const [accountId, setAccountId] = useState(transaction.accountId || accounts[0]?.id);
+  const [fromAccountId, setFromAccountId] = useState(transaction.fromAccountId || accounts[0]?.id);
+  const [toAccountId, setToAccountId] = useState(transaction.toAccountId || accounts[1]?.id || accounts[0]?.id);
+  const [categoryId, setCategoryId] = useState(transaction.categoryId || '');
+  const [subaccountId, setSubaccountId] = useState(transaction.subaccountId || '');
+  const [date, setDate] = useState(transaction.date);
+  const [saving, setSaving] = useState(false);
+
+  const filteredCategories = categories.filter((category) => category.type === type);
+  const isTransfer = type === 'transfer';
+  const selectedAccount = useMemo(
+    () => accounts.find((account) => account.id === Number(accountId)),
+    [accounts, accountId],
+  );
+  const subaccounts = selectedAccount?.subaccounts || [];
+
+  // Al cambiar de cuenta se descarta la subdivisión elegida.
+  const handleAccountChange = (value) => {
+    setAccountId(value);
+    setSubaccountId('');
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!amount) return;
+
+    setSaving(true);
+    try {
+      const updates = {
+        type,
+        amount: parseAmount(amount),
+        description,
+        date,
+        categoryId: isTransfer ? null : categoryId ? parseInt(categoryId) : null,
+        subaccountId: isTransfer ? null : subaccountId ? Number(subaccountId) : null,
+      };
+      if (isTransfer) {
+        updates.fromAccountId = parseInt(fromAccountId);
+        updates.toAccountId = parseInt(toAccountId);
+        updates.accountId = null;
+      } else {
+        updates.accountId = parseInt(accountId);
+        updates.fromAccountId = null;
+        updates.toAccountId = null;
+      }
+      await onSave(updates);
+    } catch (error) {
+      console.error('Error:', error);
+      alert('Error al guardar');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <FormModal isOpen onClose={onClose} title="Editar movimiento">
+      <form onSubmit={handleSubmit} className="px-5 py-6 space-y-4">
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setType('expense');
+              setSubaccountId('');
+            }}
+            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'expense' ? 'bg-[#ff6b6b] text-white' : 'bg-[#262626] text-[#666]'}`}
+          >
+            <TrendingDown size={18} />
+            Gasto
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setType('income');
+              setSubaccountId('');
+            }}
+            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'income' ? 'bg-[#00d09c] text-white' : 'bg-[#262626] text-[#666]'}`}
+          >
+            <TrendingUp size={18} />
+            Ingreso
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setType('transfer');
+              setSubaccountId('');
+            }}
+            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'transfer' ? 'bg-[#8b5cf6] text-white' : 'bg-[#262626] text-[#666]'}`}
+          >
+            <ArrowLeftRight size={18} />
+            Transf.
+          </button>
+        </div>
+
+        <div>
+          <label className="text-[#666] text-sm mb-2 block">Monto</label>
+          <div className="relative">
+            <input
+              type="text"
+              inputMode="numeric"
+              value={fmtInput(amount)}
+              onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
+              className="w-full bg-[#262626] rounded-xl px-4 py-3 text-xl font-bold text-center text-white"
+              required
+            />
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666]">Gs</span>
+          </div>
+        </div>
+
+        {isTransfer ? (
+          <>
+            <div>
+              <label className="text-[#666] text-sm mb-2 block">Desde</label>
+              <select
+                value={fromAccountId}
+                onChange={(e) => setFromAccountId(e.target.value)}
+                className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
+              >
+                {accounts.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="text-[#666] text-sm mb-2 block">Hacia</label>
+              <select
+                value={toAccountId}
+                onChange={(e) => setToAccountId(e.target.value)}
+                className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
+              >
+                {accounts
+                  .filter((account) => account.id !== parseInt(fromAccountId))
+                  .map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <label className="text-[#666] text-sm mb-2 block">Cuenta</label>
+              <select
+                value={accountId}
+                onChange={(e) => handleAccountChange(e.target.value)}
+                className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
+              >
+                {accounts.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {subaccounts.length > 0 && (
+              <div>
+                <label className="text-[#666] text-sm mb-2 block">Subdivisión</label>
+                <select
+                  value={subaccountId}
+                  onChange={(e) => setSubaccountId(e.target.value)}
+                  className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
+                >
+                  <option value="">General (sin subdivisión)</option>
+                  {subaccounts.map((sub) => (
+                    <option key={sub.id} value={sub.id}>
+                      {sub.name} ({fmt(sub.allocated)} Gs)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </>
+        )}
+
+        {!isTransfer && (
+          <div>
+            <label className="text-[#666] text-sm mb-2 block">Categoría</label>
+            <select
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+              className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
+            >
+              <option value="">Sin categoría</option>
+              {filteredCategories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <div>
+          <label className="text-[#666] text-sm mb-2 block">Descripción</label>
+          <input
+            type="text"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white"
+          />
+        </div>
+
+        <div>
+          <label className="text-[#666] text-sm mb-2 block">Fecha</label>
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white"
+          />
+        </div>
+
+        <div className="flex gap-3 pt-4 pb-6">
+          <button type="button" onClick={onClose} className="flex-1 py-4 rounded-xl bg-[#262626] text-white font-medium">
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={saving || !amount}
+            className={`flex-1 py-4 rounded-xl font-semibold text-white disabled:opacity-50 ${type === 'expense' ? 'bg-[#ff6b6b]' : type === 'income' ? 'bg-[#00d09c]' : 'bg-[#8b5cf6]'}`}
+          >
+            {saving ? 'Guardando...' : 'Guardar'}
+          </button>
+        </div>
+      </form>
+    </FormModal>
+  );
+}

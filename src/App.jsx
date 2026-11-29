@@ -1,0 +1,172 @@
+import { useEffect, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { FinancesProvider, useFinances } from './context/FinancesContext';
+import { getWallpaper } from './db/database';
+import Dashboard from './components/Dashboard';
+import Transactions from './components/Transactions';
+import Accounts from './components/Accounts';
+import Categories from './components/Categories';
+import Loans from './components/Loans';
+import Settings from './components/Settings';
+import AddTransaction from './components/AddTransaction';
+import Navigation from './components/Navigation';
+
+// Contenido principal: fondo de pantalla, vista activa, botón flotante y navegación.
+function AppContent() {
+  const { isLoading, accounts, categories, loans, transactions, refresh } = useFinances();
+  const [currentView, setCurrentView] = useState('dashboard');
+  const [showAddTransaction, setShowAddTransaction] = useState(false);
+  const [wallpaper, setWallpaper] = useState({ image: null, brightness: 50 });
+  // Visibilidad de saldos, independiente por vista.
+  const [visibleBalances, setVisibleBalances] = useState({
+    dashboard: false,
+    transactions: false,
+    accounts: false,
+    categories: false,
+    loans: false,
+  });
+
+  useEffect(() => {
+    getWallpaper().then((data) => setWallpaper(data));
+  }, []);
+
+  // Ajustes emite 'wallpaper-changed' cuando cambia la imagen o el brillo.
+  useEffect(() => {
+    const handleWallpaperChanged = (event) => setWallpaper(event.detail);
+    window.addEventListener('wallpaper-changed', handleWallpaperChanged);
+    return () => window.removeEventListener('wallpaper-changed', handleWallpaperChanged);
+  }, []);
+
+  const backgroundImage = wallpaper.image || '/bg.jpg';
+  const brightness = (wallpaper.brightness ?? 50) / 100;
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center relative">
+        <div className="fixed inset-0 z-0">
+          <img
+            src={backgroundImage}
+            alt=""
+            className="w-full h-full object-cover"
+            style={{ filter: `brightness(${brightness})` }}
+          />
+        </div>
+        <div className="relative z-10 text-center">
+          <div className="w-16 h-16 rounded-2xl bg-[#8b5cf6] flex items-center justify-center mx-auto mb-4 animate-pulse">
+            <span className="text-white text-2xl font-bold">₲</span>
+          </div>
+          <p className="text-white/60">Cargando...</p>
+        </div>
+      </div>
+    );
+  }
+
+  const renderView = () => {
+    const toggleBalance = (view) =>
+      setVisibleBalances((prev) => ({ ...prev, [view]: !prev[view] }));
+    const commonProps = { accounts, categories, loans, transactions, onRefresh: refresh };
+
+    switch (currentView) {
+      case 'dashboard':
+        return (
+          <Dashboard
+            key="dashboard"
+            {...commonProps}
+            showBalance={visibleBalances.dashboard}
+            toggleBalance={() => toggleBalance('dashboard')}
+          />
+        );
+      case 'transactions':
+        return (
+          <Transactions
+            key="transactions"
+            {...commonProps}
+            showBalance={visibleBalances.transactions}
+            toggleBalance={() => toggleBalance('transactions')}
+          />
+        );
+      case 'accounts':
+        return (
+          <Accounts
+            key="accounts"
+            {...commonProps}
+            showBalance={visibleBalances.accounts}
+            toggleBalance={() => toggleBalance('accounts')}
+          />
+        );
+      case 'categories':
+        return (
+          <Categories
+            key="categories"
+            {...commonProps}
+            showBalance={visibleBalances.categories}
+            toggleBalance={() => toggleBalance('categories')}
+          />
+        );
+      case 'loans':
+        return (
+          <Loans
+            key="loans"
+            {...commonProps}
+            showBalance={visibleBalances.loans}
+            toggleBalance={() => toggleBalance('loans')}
+          />
+        );
+      case 'settings':
+        return <Settings key="settings" {...commonProps} />;
+      default:
+        return (
+          <Dashboard
+            key="dashboard"
+            {...commonProps}
+            showBalance={visibleBalances.dashboard}
+            toggleBalance={() => toggleBalance('dashboard')}
+          />
+        );
+    }
+  };
+
+  return (
+    <div className="min-h-screen relative" style={{ paddingBottom: '200px' }}>
+      <div className="fixed inset-0 z-0">
+        <img
+          src={backgroundImage}
+          alt=""
+          className="w-full h-full object-cover"
+          style={{ filter: `brightness(${brightness})` }}
+        />
+      </div>
+      <main className="px-5 pt-6 relative z-10">{renderView()}</main>
+      {(currentView === 'dashboard' || currentView === 'transactions') && (
+        <button
+          onClick={() => setShowAddTransaction(true)}
+          className="fab-nu fixed bottom-32 right-5 flex items-center justify-center text-white z-40"
+        >
+          <Plus size={26} strokeWidth={2.5} />
+        </button>
+      )}
+      <Navigation currentView={currentView} setCurrentView={setCurrentView} />
+      {showAddTransaction && (
+        <AddTransaction
+          accounts={accounts}
+          categories={categories}
+          onClose={() => setShowAddTransaction(false)}
+          onSave={() => {
+            setShowAddTransaction(false);
+            refresh();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function App() {
+  return (
+    <FinancesProvider>
+      <AppContent />
+    </FinancesProvider>
+  );
+}
+
+export default App;

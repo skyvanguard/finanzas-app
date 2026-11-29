@@ -1,0 +1,532 @@
+import { useMemo, useState } from 'react';
+import { addMonths, format } from 'date-fns';
+import { es } from 'date-fns/locale';
+import {
+  Check,
+  ChevronDown,
+  CreditCard,
+  Eye,
+  EyeOff,
+  PenLine,
+  Plus,
+  Trash2,
+  TriangleAlert,
+} from 'lucide-react';
+import { addLoan, addTransaction, deleteLoan, editLoan, updateLoanPayment } from '../db/database';
+import { getAccountName } from '../utils/dataHelpers';
+import { getDaysUntil } from '../utils/dateHelpers';
+import { fmt, fmtInput, parseAmount } from '../utils/formatting';
+import { FormModal } from './FormModal';
+
+// Con esta cantidad de días (o menos) hasta el vencimiento, la cuota se resalta.
+const DUE_SOON_DAYS = 5;
+
+// Formulario vacío; la cuenta por defecto es la primera de la lista.
+const createEmptyForm = (accounts) => ({
+  name: '',
+  totalInstallments: '',
+  paidInstallments: '0',
+  monthlyPayment: '',
+  dueDay: '',
+  accountId: accounts[0]?.id || '',
+});
+
+// Préstamos en cuotas: resumen mensual, préstamos activos con su progreso,
+// préstamos ya pagados y los modales para crear, editar y registrar una cuota.
+export default function Loans({ loans, accounts, onRefresh, showBalance, toggleBalance }) {
+  const [processingId, setProcessingId] = useState(null);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [editingLoan, setEditingLoan] = useState(null);
+  const [payingLoan, setPayingLoan] = useState(null);
+  const [paymentAccountId, setPaymentAccountId] = useState('');
+  const [paymentSubaccountId, setPaymentSubaccountId] = useState('');
+  const [formData, setFormData] = useState(createEmptyForm(accounts));
+
+  // Porcentaje de cuotas pagadas.
+  const getProgress = (paid, total) => (paid / total) * 100;
+
+  // Deuda pendiente: cuotas que faltan por el monto de la cuota.
+  const getRemainingAmount = (loan) =>
+    (loan.totalInstallments - loan.paidInstallments) * loan.monthlyPayment;
+
+  // Fecha estimada de la última cuota, contando las cuotas que faltan desde hoy.
+  const getEndDate = (loan) => addMonths(new Date(), loan.totalInstallments - loan.paidInstallments);
+
+  const resetForm = () => {
+    setFormData(createEmptyForm(accounts));
+  };
+
+  // Abre el modal de pago (solo si quedan cuotas) con la cuenta del préstamo preseleccionada.
+  const openPaymentModal = (loan) => {
+    if (loan.paidInstallments >= loan.totalInstallments) return;
+    setPayingLoan(loan);
+    setPaymentAccountId(loan.accountId || accounts[0]?.id || '');
+    setPaymentSubaccountId('');
+  };
+
+  const paymentAccount = useMemo(
+    () => accounts.find((account) => account.id === Number(paymentAccountId)),
+    [accounts, paymentAccountId],
+  );
+  const paymentSubaccounts = paymentAccount?.subaccounts || [];
+
+  // Registra la cuota como gasto en la cuenta elegida y luego suma una cuota pagada al préstamo.
+  const handlePayment = async () => {
+    if (!payingLoan) return;
+    setProcessingId(payingLoan.id);
+    try {
+      await addTransaction({
+        type: 'expense',
+        amount: payingLoan.monthlyPayment,
+        description: `Cuota ${payingLoan.paidInstallments + 1}/${payingLoan.totalInstallments} - ${payingLoan.name}`,
+        accountId: Number(paymentAccountId),
+        subaccountId: paymentSubaccountId ? Number(paymentSubaccountId) : null,
+        categoryId: null,
+        date: format(new Date(), 'yyyy-MM-dd'),
+      });
+      await updateLoanPayment(payingLoan.id);
+      setPayingLoan(null);
+      onRefresh();
+    } catch (error) {
+      console.error('Error:', error);
+      alert('Error al procesar');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const isFormIncomplete = () =>
+    !formData.name || !formData.totalInstallments || !formData.monthlyPayment || !formData.dueDay;
+
+  // Datos del préstamo tal como se guardan, a partir de los valores del formulario.
+  const buildLoanData = () => ({
+    name: formData.name.trim(),
+    totalInstallments: parseInt(formData.totalInstallments),
+    paidInstallments: parseInt(formData.paidInstallments) || 0,
+    monthlyPayment: parseAmount(formData.monthlyPayment),
+    dueDay: parseInt(formData.dueDay),
+    accountId: parseInt(formData.accountId),
+  });
+
+  const handleCreate = async (e) => {
+    e.preventDefault();
+    if (isFormIncomplete()) return;
+    await addLoan({ ...buildLoanData(), startDate: format(new Date(), 'yyyy-MM-dd') });
+    resetForm();
+    setShowAddModal(false);
+    onRefresh();
+  };
+
+  const handleUpdate = async (e) => {
+    e.preventDefault();
+    if (isFormIncomplete()) return;
+    await editLoan(editingLoan.id, buildLoanData());
+    resetForm();
+    setEditingLoan(null);
+    onRefresh();
+  };
+
+  const openEditModal = (loan) => {
+    setFormData({
+      name: loan.name,
+      totalInstallments: String(loan.totalInstallments),
+      paidInstallments: String(loan.paidInstallments),
+      monthlyPayment: String(loan.monthlyPayment),
+      dueDay: String(loan.dueDay),
+      accountId: loan.accountId || accounts[0]?.id,
+    });
+    setEditingLoan(loan);
+  };
+
+  const handleDelete = async (id, name) => {
+    if (confirm(`¿Eliminar el préstamo "${name}"?`)) {
+      await deleteLoan(id);
+      onRefresh();
+    }
+  };
+
+  const updateField = (field, value) => {
+    setFormData((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const activeLoans = loans.filter((loan) => loan.paidInstallments < loan.totalInstallments);
+  const paidLoans = loans.filter((loan) => loan.paidInstallments >= loan.totalInstallments);
+  const totalMonthly = activeLoans.reduce((sum, loan) => sum + loan.monthlyPayment, 0);
+  const totalDebt = activeLoans.reduce((sum, loan) => sum + getRemainingAmount(loan), 0);
+
+  // Formulario compartido por los modales de alta y de edición.
+  const renderForm = (onSubmit, isEditing) => (
+    <form onSubmit={onSubmit} className="px-5 py-6 space-y-4">
+      <div>
+        <label className="block text-sm text-[#888] mb-2">Nombre</label>
+        <input
+          type="text"
+          value={formData.name}
+          onChange={(e) => updateField('name', e.target.value)}
+          placeholder="Ej: Préstamo Personal"
+          className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+          required
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="block text-sm text-[#888] mb-2">Total cuotas</label>
+          <input
+            type="number"
+            value={formData.totalInstallments}
+            onChange={(e) => updateField('totalInstallments', e.target.value)}
+            placeholder="12"
+            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+            required
+          />
+        </div>
+        <div>
+          <label className="block text-sm text-[#888] mb-2">Cuotas pagadas</label>
+          <input
+            type="number"
+            value={formData.paidInstallments}
+            onChange={(e) => updateField('paidInstallments', e.target.value)}
+            placeholder="0"
+            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+          />
+        </div>
+      </div>
+      <div>
+        <label className="block text-sm text-[#888] mb-2">Monto mensual</label>
+        <div className="relative">
+          <input
+            type="text"
+            inputMode="numeric"
+            value={fmtInput(formData.monthlyPayment)}
+            onChange={(e) => updateField('monthlyPayment', e.target.value)}
+            placeholder="0"
+            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+            required
+          />
+          <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666]">Gs</span>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="block text-sm text-[#888] mb-2">Día de vencimiento</label>
+          <input
+            type="number"
+            min="1"
+            max="31"
+            value={formData.dueDay}
+            onChange={(e) => updateField('dueDay', e.target.value)}
+            placeholder="5"
+            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+            required
+          />
+        </div>
+        <div>
+          <label className="block text-sm text-[#888] mb-2">Cuenta</label>
+          <select
+            value={formData.accountId}
+            onChange={(e) => updateField('accountId', e.target.value)}
+            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none"
+            required
+          >
+            {accounts.map((account) => (
+              <option key={account.id} value={account.id}>
+                {account.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <div className="pt-6 pb-8">
+        <button type="submit" className="w-full py-4 bg-[#f59e0b] rounded-xl font-semibold text-white">
+          {isEditing ? 'Guardar Cambios' : 'Crear Préstamo'}
+        </button>
+      </div>
+    </form>
+  );
+
+  return (
+    <div className="space-y-5 fade-in-up pb-40">
+      {/* Resumen: total mensual y deuda pendiente de los préstamos activos */}
+      <div className="bg-[#1a1a1a] rounded-xl p-5">
+        <div className="flex items-center justify-between mb-1">
+          <p className="text-white text-lg font-semibold">Total Mensual a Pagar</p>
+          <button onClick={toggleBalance} className="p-2 -mr-2 text-[#666]">
+            {showBalance ? <Eye size={20} /> : <EyeOff size={20} />}
+          </button>
+        </div>
+        <p className="text-3xl font-bold text-white mb-2">
+          {showBalance ? fmt(totalMonthly) : '••••••••'}{' '}
+          <span className="text-lg font-normal text-white/50">Gs</span>
+        </p>
+        <p className="text-white/70 text-sm">
+          Deuda total: {showBalance ? fmt(totalDebt) : '••••'} Gs
+        </p>
+      </div>
+
+      {/* Préstamos activos */}
+      {activeLoans.length > 0 && (
+        <div className="bg-[#1a1a1a] rounded-xl divide-y divide-[#262626]">
+          {activeLoans.map((loan) => {
+            const progress = getProgress(loan.paidInstallments, loan.totalInstallments);
+            const daysUntilDue = getDaysUntil(loan.dueDay);
+            const isDueSoon = daysUntilDue <= DUE_SOON_DAYS;
+            const isProcessing = processingId === loan.id;
+
+            return (
+              <div key={loan.id}>
+                <div className="p-4">
+                  <div className="flex items-start justify-between mb-4">
+                    <div className="flex items-center gap-3">
+                      <div
+                        className={`w-11 h-11 rounded-xl flex items-center justify-center ${isDueSoon ? 'bg-[#f59e0b]/20' : 'bg-[#262626]'}`}
+                      >
+                        <CreditCard size={20} className={isDueSoon ? 'text-[#f59e0b]' : 'text-[#666]'} />
+                      </div>
+                      <div>
+                        <h3 className="text-white font-semibold">{loan.name}</h3>
+                        <p className="text-xs text-[#666]">{getAccountName(accounts, loan.accountId)}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {isDueSoon && (
+                        <span className="bg-[#f59e0b]/20 text-[#f59e0b] text-xs px-2 py-1 rounded-lg flex items-center gap-1">
+                          <TriangleAlert size={10} />
+                          {daysUntilDue === 0 ? 'Hoy' : `${daysUntilDue}d`}
+                        </span>
+                      )}
+                      <button onClick={() => openEditModal(loan)} className="p-2 text-[#8b5cf6] hover:text-[#8b5cf6]">
+                        <PenLine size={16} />
+                      </button>
+                      <button
+                        onClick={() => handleDelete(loan.id, loan.name)}
+                        className="p-2 text-[#666] hover:text-[#ff6b6b]"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mb-4">
+                    <div className="flex justify-between text-xs mb-2">
+                      <span className="text-white/60">Progreso</span>
+                      <span className="text-white font-medium">
+                        {loan.paidInstallments}/{loan.totalInstallments} cuotas
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'rgba(255,255,255,0.1)' }}>
+                      <div className="h-full bg-[#f59e0b] rounded-full transition-all" style={{ width: `${progress}%` }} />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 mb-4">
+                    <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
+                      <p className="text-white/60 text-xs mb-1">Cuota</p>
+                      <p className="text-white font-semibold text-sm">
+                        {showBalance ? fmt(loan.monthlyPayment) : '••••'}
+                      </p>
+                    </div>
+                    <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
+                      <p className="text-white/60 text-xs mb-1">Restante</p>
+                      <p className="text-white font-semibold text-sm">
+                        {showBalance ? fmt(getRemainingAmount(loan)) : '••••'}
+                      </p>
+                    </div>
+                    <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
+                      <p className="text-white/60 text-xs mb-1">Vence día</p>
+                      <p className="text-white font-semibold text-sm">{loan.dueDay}</p>
+                    </div>
+                    <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
+                      <p className="text-white/60 text-xs mb-1">Termina</p>
+                      <p className="text-white font-semibold text-sm">
+                        {format(getEndDate(loan), 'MMM yy', { locale: es })}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => openPaymentModal(loan)}
+                    disabled={isProcessing}
+                    className="w-full py-3 bg-[#f59e0b] text-white font-semibold rounded-xl disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    {isProcessing ? (
+                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <Check size={18} />
+                        Registrar Cuota {loan.paidInstallments + 1}
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Préstamos pagados por completo */}
+      {paidLoans.length > 0 && (
+        <div className="bg-[#1a1a1a] rounded-xl divide-y divide-[#262626]">
+          <div className="p-4 border-b border-[#262626]">
+            <h3 className="text-white font-semibold flex items-center gap-2">
+              <Check size={18} className="text-[#00d09c]" />
+              Préstamos Pagados
+            </h3>
+          </div>
+          {paidLoans.map((loan) => (
+            <div
+              key={loan.id}
+              className="p-4 flex items-center justify-between border-b border-[#262626] last:border-0"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#00d09c]/20 flex items-center justify-center">
+                  <Check size={18} className="text-[#00d09c]" />
+                </div>
+                <div>
+                  <p className="text-white font-medium">{loan.name}</p>
+                  <p className="text-xs text-[#666]">{loan.totalInstallments} cuotas completadas</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1">
+                <button onClick={() => openEditModal(loan)} className="p-2 text-[#8b5cf6]">
+                  <PenLine size={16} />
+                </button>
+                <button
+                  onClick={() => handleDelete(loan.id, loan.name)}
+                  className="p-2 text-[#666] hover:text-[#ff6b6b]"
+                >
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {loans.length === 0 && (
+        <div className="bg-[#1a1a1a] rounded-2xl p-8 text-center">
+          <CreditCard size={40} className="text-[#333] mx-auto mb-3" />
+          <p className="text-[#666]">No tienes préstamos registrados</p>
+        </div>
+      )}
+
+      <button
+        onClick={() => {
+          resetForm();
+          setShowAddModal(true);
+        }}
+        className="w-full bg-[#1a1a1a] rounded-xl p-4 flex items-center justify-center gap-3 text-[#8b5cf6]"
+      >
+        <Plus size={22} />
+        <span className="font-medium">Agregar préstamo</span>
+      </button>
+
+      {showAddModal && (
+        <FormModal
+          isOpen={showAddModal}
+          onClose={() => {
+            setShowAddModal(false);
+            resetForm();
+          }}
+          title="Nuevo Préstamo"
+        >
+          {renderForm(handleCreate, false)}
+        </FormModal>
+      )}
+
+      {editingLoan && (
+        <FormModal
+          isOpen={!!editingLoan}
+          onClose={() => {
+            setEditingLoan(null);
+            resetForm();
+          }}
+          title="Editar Préstamo"
+        >
+          {renderForm(handleUpdate, true)}
+        </FormModal>
+      )}
+
+      {/* Registrar el pago de la próxima cuota */}
+      {payingLoan && (
+        <FormModal isOpen={!!payingLoan} onClose={() => setPayingLoan(null)} title="Registrar Cuota">
+          <div className="px-5 py-6 space-y-5">
+            <div className="bg-[#262626] rounded-xl p-4 text-center">
+              <p className="text-[#888] text-sm">
+                Cuota {payingLoan.paidInstallments + 1}/{payingLoan.totalInstallments}
+              </p>
+              <p className="text-white text-2xl font-bold mt-1">
+                {fmt(payingLoan.monthlyPayment)} <span className="text-[#666] text-base">Gs</span>
+              </p>
+              <p className="text-[#f59e0b] text-sm mt-1">{payingLoan.name}</p>
+            </div>
+
+            <div>
+              <label className="text-[#888] text-sm mb-2 block">Cuenta de pago</label>
+              <div className="relative">
+                <select
+                  value={paymentAccountId}
+                  onChange={(e) => {
+                    setPaymentAccountId(e.target.value);
+                    setPaymentSubaccountId('');
+                  }}
+                  className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white appearance-none cursor-pointer border-none outline-none"
+                >
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name} ({fmt(account.balance)} Gs)
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  size={18}
+                  className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
+                />
+              </div>
+            </div>
+
+            {paymentSubaccounts.length > 0 && (
+              <div>
+                <label className="text-[#888] text-sm mb-2 block">Subdivisión</label>
+                <div className="relative">
+                  <select
+                    value={paymentSubaccountId}
+                    onChange={(e) => setPaymentSubaccountId(e.target.value)}
+                    className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white appearance-none cursor-pointer border-none outline-none"
+                  >
+                    <option value="">General (sin subdivisión)</option>
+                    {paymentSubaccounts.map((subaccount) => (
+                      <option key={subaccount.id} value={subaccount.id}>
+                        {subaccount.name} ({fmt(subaccount.allocated)} Gs)
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    size={18}
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex gap-3 pt-4 pb-8">
+              <button
+                onClick={() => setPayingLoan(null)}
+                className="flex-1 py-4 rounded-xl bg-[#262626] text-white font-medium"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handlePayment}
+                disabled={processingId === payingLoan?.id}
+                className="flex-1 py-4 rounded-xl bg-[#f59e0b] text-white font-semibold disabled:opacity-50"
+              >
+                {processingId === payingLoan?.id ? 'Procesando...' : 'Confirmar Pago'}
+              </button>
+            </div>
+          </div>
+        </FormModal>
+      )}
+    </div>
+  );
+}

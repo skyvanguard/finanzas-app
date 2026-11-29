@@ -1,0 +1,272 @@
+import { useState } from 'react';
+import { Eye, EyeOff, PenLine, Plus, Tag, Trash2, TrendingDown, TrendingUp } from 'lucide-react';
+import { addCategory, deleteCategory, updateCategory } from '../db/database';
+import { fmt, fmtInput, parseAmount } from '../utils/formatting';
+import { COLORS } from '../constants/colors';
+import { FormModal } from './FormModal';
+
+// Vista de categorías: pestañas Gastos/Ingresos, lista y modal de alta/edición.
+export default function Categories({ categories, onRefresh, showBalance, toggleBalance }) {
+  const [activeType, setActiveType] = useState('expense');
+  const [showForm, setShowForm] = useState(false);
+  const [editingCategory, setEditingCategory] = useState(null);
+  const [formData, setFormData] = useState({
+    name: '',
+    type: 'expense',
+    color: COLORS[0],
+    isFixed: false,
+    defaultAmount: '',
+  });
+
+  const filteredCategories = categories.filter((category) => category.type === activeType);
+
+  // La categoría nueva toma el tipo de la pestaña activa.
+  const openNewForm = () => {
+    setEditingCategory(null);
+    setFormData({ name: '', type: activeType, color: COLORS[0], isFixed: false, defaultAmount: '' });
+    setShowForm(true);
+  };
+
+  const openEditForm = (category) => {
+    setEditingCategory(category);
+    setFormData({
+      name: category.name,
+      type: category.type,
+      color: category.color,
+      isFixed: category.isFixed || false,
+      defaultAmount: category.defaultAmount ? String(category.defaultAmount) : '',
+    });
+    setShowForm(true);
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!formData.name.trim()) return;
+
+    const data = {
+      name: formData.name.trim(),
+      type: formData.type,
+      color: formData.color,
+      isFixed: formData.isFixed,
+      defaultAmount: parseAmount(formData.defaultAmount) || null,
+    };
+
+    if (editingCategory) {
+      await updateCategory(editingCategory.id, data);
+    } else {
+      await addCategory(data);
+    }
+    setShowForm(false);
+    setEditingCategory(null);
+    onRefresh();
+  };
+
+  const handleDelete = async (id, name) => {
+    if (confirm(`¿Eliminar "${name}"?`)) {
+      await deleteCategory(id);
+      onRefresh();
+    }
+  };
+
+  return (
+    <div className="space-y-5 fade-in-up pb-4">
+      <div className="pt-4">
+        <div className="flex items-center justify-between">
+          <h1 className="text-white text-lg font-semibold">Categorías</h1>
+          <button onClick={toggleBalance} className="p-2 -mr-2 text-[#666]">
+            {showBalance ? <Eye size={20} /> : <EyeOff size={20} />}
+          </button>
+        </div>
+        <p className="text-white/60 text-sm">{categories.length} categorías</p>
+      </div>
+
+      <div className="flex gap-2 p-1 bg-[#1a1a1a] rounded-xl">
+        <button
+          onClick={() => setActiveType('expense')}
+          className={`flex-1 py-2.5 rounded-lg flex items-center justify-center gap-2 text-sm font-medium transition-all ${activeType === 'expense' ? 'bg-[#ff6b6b] text-white' : 'text-[#666]'}`}
+        >
+          <TrendingDown size={16} />
+          Gastos
+        </button>
+        <button
+          onClick={() => setActiveType('income')}
+          className={`flex-1 py-2.5 rounded-lg flex items-center justify-center gap-2 text-sm font-medium transition-all ${activeType === 'income' ? 'bg-[#00d09c] text-white' : 'text-[#666]'}`}
+        >
+          <TrendingUp size={16} />
+          Ingresos
+        </button>
+      </div>
+
+      {filteredCategories.length === 0 ? (
+        <div className="bg-[#1a1a1a] rounded-2xl p-8 text-center">
+          <div className="w-16 h-16 rounded-2xl bg-[#262626] flex items-center justify-center mx-auto mb-4">
+            <Tag size={32} className="text-[#444]" />
+          </div>
+          <p className="text-[#666]">Sin categorías</p>
+        </div>
+      ) : (
+        <div className="bg-[#1a1a1a] rounded-xl divide-y divide-[#262626]">
+          {filteredCategories.map((category) => (
+            <div key={category.id} className="p-4 flex items-center gap-3">
+              <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                style={{ background: `${category.color}20` }}
+              >
+                <div className="w-4 h-4 rounded-full" style={{ background: category.color }} />
+              </div>
+              <div className="flex-1 min-w-0" onClick={() => openEditForm(category)}>
+                <p className="text-white font-medium truncate">{category.name}</p>
+                {(category.isFixed || category.defaultAmount) && (
+                  <p className="text-[#666] text-xs">
+                    {category.isFixed ? 'Fijo' : ''}{' '}
+                    {category.defaultAmount
+                      ? `• ${showBalance ? fmt(category.defaultAmount) + ' Gs' : '••••'}`
+                      : ''}
+                  </p>
+                )}
+              </div>
+              <button
+                onClick={() => openEditForm(category)}
+                className="p-3 text-[#8b5cf6] bg-[#8b5cf6]/10 rounded-xl shrink-0"
+              >
+                <PenLine size={18} />
+              </button>
+              <button
+                onClick={() => handleDelete(category.id, category.name)}
+                className="p-3 text-[#ff6b6b] bg-[#ff6b6b]/10 rounded-xl shrink-0"
+              >
+                <Trash2 size={18} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <button
+        onClick={openNewForm}
+        className="w-full bg-[#1a1a1a] rounded-xl p-4 flex items-center justify-center gap-3 text-[#8b5cf6]"
+      >
+        <Plus size={22} />
+        <span className="font-medium">Nueva categoría</span>
+      </button>
+
+      {showForm && (
+        <FormModal
+          isOpen={showForm}
+          onClose={() => setShowForm(false)}
+          title={editingCategory ? 'Editar categoría' : 'Nueva categoría'}
+        >
+          <form onSubmit={handleSubmit} className="px-5 py-6 space-y-6">
+            <div>
+              <label className="text-[#666] text-sm mb-2 block">Tipo</label>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFormData({ ...formData, type: 'expense' })}
+                  className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-2 ${formData.type === 'expense' ? 'bg-[#ff6b6b]' : 'bg-[#262626]'}`}
+                >
+                  <TrendingDown
+                    size={18}
+                    className={formData.type === 'expense' ? 'text-white' : 'text-[#666]'}
+                  />
+                  <span className={formData.type === 'expense' ? 'text-white font-medium' : 'text-[#666]'}>
+                    Gasto
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormData({ ...formData, type: 'income' })}
+                  className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-2 ${formData.type === 'income' ? 'bg-[#00d09c]' : 'bg-[#262626]'}`}
+                >
+                  <TrendingUp
+                    size={18}
+                    className={formData.type === 'income' ? 'text-white' : 'text-[#666]'}
+                  />
+                  <span className={formData.type === 'income' ? 'text-white font-medium' : 'text-[#666]'}>
+                    Ingreso
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[#666] text-sm mb-2 block">Nombre *</label>
+              <input
+                type="text"
+                value={formData.name}
+                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                placeholder="Ej: Gasolina, Clientes..."
+                className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="text-[#666] text-sm mb-2 block">Monto por defecto (opcional)</label>
+              <div className="relative">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={fmtInput(formData.defaultAmount)}
+                  onChange={(e) => setFormData({ ...formData, defaultAmount: e.target.value })}
+                  placeholder="0"
+                  className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+                />
+                <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666]">Gs</span>
+              </div>
+              <p className="text-[#555] text-xs mt-1">Se autocompleta al seleccionar esta categoría</p>
+            </div>
+
+            <div>
+              <label className="text-[#666] text-sm mb-2 block">Color</label>
+              <div className="flex gap-3 flex-wrap">
+                {COLORS.map((colorOption) => (
+                  <button
+                    key={colorOption}
+                    type="button"
+                    onClick={() => setFormData({ ...formData, color: colorOption })}
+                    className={`w-11 h-11 rounded-full transition-all ${formData.color === colorOption ? 'ring-2 ring-white ring-offset-2 ring-offset-[#1a1a1a] scale-110' : ''}`}
+                    style={{ background: colorOption }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between p-4 bg-[#262626] rounded-xl">
+              <div>
+                <p className="text-white font-medium">¿Es gasto/ingreso fijo?</p>
+                <p className="text-[#666] text-xs">Se repite cada mes (ej: alquiler)</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFormData({ ...formData, isFixed: !formData.isFixed })}
+                className={`w-14 h-8 rounded-full transition-colors relative ${formData.isFixed ? 'bg-[#8b5cf6]' : 'bg-[#444]'}`}
+              >
+                <div
+                  className={`w-6 h-6 bg-white rounded-full absolute top-1 transition-transform ${formData.isFixed ? 'translate-x-7' : 'translate-x-1'}`}
+                />
+              </button>
+            </div>
+
+            <div className="flex gap-3 pt-6 pb-8">
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                className="flex-1 py-4 rounded-xl bg-[#262626] text-white font-medium"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-4 rounded-xl font-medium text-white"
+                style={{ background: formData.type === 'expense' ? '#ff6b6b' : '#00d09c' }}
+              >
+                {editingCategory ? 'Guardar' : 'Crear'}
+              </button>
+            </div>
+          </form>
+        </FormModal>
+      )}
+    </div>
+  );
+}
