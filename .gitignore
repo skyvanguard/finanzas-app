@@ -29,3 +29,6 @@ public/backup-data.json
 
 # Métricas de crapper/dryer/mutator
 .metrics/
+
+# Reportes de cobertura
+coverage/
