@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
-import { FinancesProvider, useFinances } from './context/FinancesContext';
+import { FinancesProvider } from './context/FinancesContext';
+import { useFinances } from './context/useFinances';
 import { getWallpaper } from './db/database';
 import Dashboard from './components/Dashboard';
 import Transactions from './components/Transactions';

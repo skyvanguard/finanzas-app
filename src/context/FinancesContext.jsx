@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { FinancesContext } from './useFinances';
 import {
   getAccounts,
   getCategories,
@@ -8,8 +9,6 @@ import {
   initDB,
   seedInitialData,
 } from '../db/database';
-
-export const FinancesContext = createContext(null);
 
 // Carga cuentas, categorías, préstamos y transacciones desde IndexedDB
 // y los expone a toda la app junto con `refresh` para recargarlos.
@@ -70,10 +69,4 @@ export function FinancesProvider({ children }) {
   const value = { isLoading, accounts, categories, loans, transactions, refresh };
 
   return <FinancesContext.Provider value={value}>{children}</FinancesContext.Provider>;
-}
-
-export function useFinances() {
-  const context = useContext(FinancesContext);
-  if (!context) throw new Error('useFinances debe usarse dentro de FinancesProvider');
-  return context;
 }

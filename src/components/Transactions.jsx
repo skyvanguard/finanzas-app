@@ -16,27 +16,36 @@ import { getAccountName, getCategoryById, groupByDate } from '../utils/dataHelpe
 import { fmt, fmtInput, parseAmount } from '../utils/formatting';
 import { FormModal } from './FormModal';
 
+// Movimientos del mes de `date`, del más reciente al más antiguo.
+const fetchMonthTransactions = (date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return getTransactions({ startDate: `${year}-${month}-01`, endDate: `${year}-${month}-31` });
+};
+
 // Lista de movimientos de un mes, agrupados por día, con filtro por tipo,
 // navegación entre meses, edición y borrado.
-export default function Transactions({ accounts, categories, onRefresh, showBalance, toggleBalance }) {
+export default function Transactions({ accounts, categories, transactions: appTransactions, onRefresh, showBalance, toggleBalance }) {
   const [transactions, setTransactions] = useState([]);
   const [currentDate, setCurrentDate] = useState(new Date());
   const [filter, setFilter] = useState('all');
   const [editingTransaction, setEditingTransaction] = useState(null);
   const monthLabel = currentDate.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
 
+  // Recarga al cambiar de mes y cuando cambian los datos de la app (después de
+  // agregar, editar o borrar, que llaman a onRefresh). Si el mes cambia antes
+  // de que llegue la respuesta, la respuesta vieja se descarta.
   useEffect(() => {
-    loadTransactions();
-  }, [currentDate]);
-
-  const loadTransactions = async () => {
-    const year = currentDate.getFullYear();
-    const month = currentDate.getMonth() + 1;
-    const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
-    const endDate = `${year}-${String(month).padStart(2, '0')}-31`;
-    const monthTransactions = await getTransactions({ startDate, endDate });
-    setTransactions(monthTransactions);
-  };
+    let isCurrent = true;
+    fetchMonthTransactions(currentDate)
+      .then((monthTransactions) => {
+        if (isCurrent) setTransactions(monthTransactions);
+      })
+      .catch((error) => console.error('Error al cargar movimientos:', error));
+    return () => {
+      isCurrent = false;
+    };
+  }, [currentDate, appTransactions]);
 
   const groupedTransactions = useMemo(() => {
     const filtered = filter === 'all' ? transactions : transactions.filter((transaction) => transaction.type === filter);
@@ -46,10 +55,13 @@ export default function Transactions({ accounts, categories, onRefresh, showBala
   const sortedDates = Object.keys(groupedTransactions).sort((a, b) => new Date(b) - new Date(a));
 
   const handleDelete = async (id) => {
-    if (confirm('¿Eliminar esta transacción?')) {
+    if (!confirm('¿Eliminar esta transacción?')) return;
+    try {
       await deleteTransaction(id);
-      loadTransactions();
       if (onRefresh) onRefresh();
+    } catch (error) {
+      console.error('Error:', error);
+      alert('Error al eliminar');
     }
   };
 
@@ -138,7 +150,6 @@ export default function Transactions({ accounts, categories, onRefresh, showBala
   const handleSaveEdit = async (updates) => {
     await updateTransaction(editingTransaction.id, updates);
     setEditingTransaction(null);
-    loadTransactions();
     if (onRefresh) onRefresh();
   };
 

@@ -52,15 +52,15 @@ export default function Dashboard({
     return { activeLoans: pendingLoans, nextPayment: firstDue };
   }, [loans]);
 
+  // Recalcula los totales del mes cada vez que cambian los movimientos.
   useEffect(() => {
+    const loadStats = async () => {
+      const now = new Date();
+      const monthlyStats = await getMonthlyStats(now.getFullYear(), now.getMonth() + 1);
+      setStats(monthlyStats);
+    };
     loadStats();
   }, [transactions]);
-
-  const loadStats = async () => {
-    const now = new Date();
-    const monthlyStats = await getMonthlyStats(now.getFullYear(), now.getMonth() + 1);
-    setStats(monthlyStats);
-  };
 
   const getAccountIcon = (type) => {
     switch (type) {
