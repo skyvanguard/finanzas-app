@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Eye, EyeOff, PenLine, Plus, Tag, Trash2, TrendingDown, TrendingUp } from 'lucide-react';
 import { addCategory, deleteCategory, updateCategory } from '../db/database';
 import { currencyUnit, formatAmount, formatAmountInput, parseAmountInput } from '../domain/money';
+import { userMessage } from '../domain/errors';
 import { COLORS } from '../constants/colors';
 import { FormModal } from './FormModal';
 
@@ -13,6 +14,8 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
   const [activeType, setActiveType] = useState('expense');
   const [showForm, setShowForm] = useState(false);
   const [editingCategory, setEditingCategory] = useState(null);
+  // Evita que un doble toque en "Crear" guarde la categoría dos veces.
+  const [saving, setSaving] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
     type: 'expense',
@@ -44,7 +47,7 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.name.trim()) return;
+    if (!formData.name.trim() || saving) return;
 
     const data = {
       name: formData.name.trim(),
@@ -54,20 +57,32 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
       defaultAmount: parseAmountInput(formData.defaultAmount, CATEGORY_CURRENCY) || null,
     };
 
-    if (editingCategory) {
-      await updateCategory(editingCategory.id, data);
-    } else {
-      await addCategory(data);
+    setSaving(true);
+    try {
+      if (editingCategory) {
+        await updateCategory(editingCategory.id, data);
+      } else {
+        await addCategory(data);
+      }
+      setShowForm(false);
+      setEditingCategory(null);
+      onRefresh();
+    } catch (error) {
+      console.error('Error:', error);
+      alert(userMessage(error, 'Error al guardar'));
+    } finally {
+      setSaving(false);
     }
-    setShowForm(false);
-    setEditingCategory(null);
-    onRefresh();
   };
 
   const handleDelete = async (id, name) => {
-    if (confirm(`¿Eliminar "${name}"?`)) {
+    if (!confirm(`¿Eliminar "${name}"?`)) return;
+    try {
       await deleteCategory(id);
       onRefresh();
+    } catch (error) {
+      console.error('Error:', error);
+      alert(userMessage(error, 'Error al eliminar'));
     }
   };
 
@@ -119,10 +134,11 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
               </div>
               <div className="flex-1 min-w-0" onClick={() => openEditForm(category)}>
                 <p className="text-white font-medium truncate">{category.name}</p>
-                {(category.isFixed || category.defaultAmount) && (
+                {/* Solo montos > 0: con un 0 guardado, `isFixed || defaultAmount` valía 0 y React dibujaba ese "0". */}
+                {(category.isFixed || category.defaultAmount > 0) && (
                   <p className="text-[#666] text-xs">
                     {category.isFixed ? 'Fijo' : ''}{' '}
-                    {category.defaultAmount
+                    {category.defaultAmount > 0
                       ? `• ${showBalance ? `${formatAmount(category.defaultAmount, CATEGORY_CURRENCY)} ${currencyUnit(CATEGORY_CURRENCY)}` : '••••'}`
                       : ''}
                   </p>
@@ -263,10 +279,11 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
               </button>
               <button
                 type="submit"
-                className="flex-1 py-4 rounded-xl font-medium text-white"
+                disabled={saving}
+                className="flex-1 py-4 rounded-xl font-medium text-white disabled:opacity-50"
                 style={{ background: formData.type === 'expense' ? '#ff6b6b' : '#00d09c' }}
               >
-                {editingCategory ? 'Guardar' : 'Crear'}
+                {saving ? 'Guardando...' : editingCategory ? 'Guardar' : 'Crear'}
               </button>
             </div>
           </form>

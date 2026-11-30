@@ -73,14 +73,19 @@ export default function Dashboard({
     return { activeLoans: pendingLoans, nextPayment: firstDue };
   }, [loans]);
 
-  // Recalcula los totales del mes cada vez que cambian los movimientos.
+  // Recalcula los totales del mes cada vez que cambian los movimientos. Si llega
+  // una respuesta vieja (los movimientos cambiaron otra vez antes), se descarta.
   useEffect(() => {
-    const loadStats = async () => {
-      const now = new Date();
-      const monthlyStats = await getMonthlyStats(now.getFullYear(), now.getMonth() + 1);
-      setStats(monthlyStats);
+    let isCurrent = true;
+    const now = new Date();
+    getMonthlyStats(now.getFullYear(), now.getMonth() + 1)
+      .then((monthlyStats) => {
+        if (isCurrent) setStats(monthlyStats);
+      })
+      .catch((error) => console.error('Error al cargar el resumen del mes:', error));
+    return () => {
+      isCurrent = false;
     };
-    loadStats();
   }, [transactions]);
 
   const getAccountIcon = (type) => {

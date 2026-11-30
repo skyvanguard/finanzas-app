@@ -12,6 +12,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { deleteTransaction, getTransactions, updateTransaction } from '../db/database';
+import { userMessage } from '../domain/errors';
 import {
   DEFAULT_CURRENCY,
   amountInputMode,
@@ -32,6 +33,10 @@ const fetchMonthTransactions = (date) => {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   return getTransactions({ startDate: `${year}-${month}-01`, endDate: `${year}-${month}-31` });
 };
+
+// Día 1 del mes de `date` corrido `delta` meses. Se navega siempre desde el día 1:
+// desde el 31, `setMonth` salta meses cortos (31 de enero + 1 mes = marzo).
+const firstOfMonth = (date, delta = 0) => new Date(date.getFullYear(), date.getMonth() + delta, 1);
 
 // Qué total suma cada tipo de movimiento; los demás tipos no se suman.
 const TOTAL_KEY_BY_TYPE = { income: 'income', expense: 'expense', transfer: 'transfers' };
@@ -63,7 +68,7 @@ const monthTotalsByCurrency = (transactions) =>
 // navegación entre meses, edición y borrado.
 export default function Transactions({ accounts, categories, transactions: appTransactions, onRefresh, showBalance, toggleBalance }) {
   const [transactions, setTransactions] = useState([]);
-  const [currentDate, setCurrentDate] = useState(new Date());
+  const [currentDate, setCurrentDate] = useState(() => firstOfMonth(new Date()));
   const [filter, setFilter] = useState('all');
   const [editingTransaction, setEditingTransaction] = useState(null);
   // "noviembre de 2026" -> "Noviembre de 2026" (CSS capitalize pondría "De").
@@ -98,15 +103,13 @@ export default function Transactions({ accounts, categories, transactions: appTr
       await deleteTransaction(id);
       if (onRefresh) onRefresh();
     } catch (error) {
-      console.error('Error:', error);
-      alert('Error al eliminar');
+      console.error('Error al eliminar el movimiento:', error);
+      alert(userMessage(error, 'Error al eliminar'));
     }
   };
 
   const changeMonth = (delta) => {
-    const newDate = new Date(currentDate);
-    newDate.setMonth(newDate.getMonth() + delta);
-    setCurrentDate(newDate);
+    setCurrentDate(firstOfMonth(currentDate, delta));
   };
 
   // Totales del mes completo por moneda (no dependen del filtro activo). Con el saldo
@@ -326,6 +329,27 @@ export default function Transactions({ accounts, categories, transactions: appTr
   );
 }
 
+const DELETED_ACCOUNT_LABEL = 'Cuenta eliminada';
+
+// Opción deshabilitada para la cuenta actual cuando no está entre las opciones
+// (casi siempre porque se borró): así el select muestra la cuenta real del
+// movimiento y no la primera de la lista. Si no se toca, se guarda esa misma cuenta.
+function CurrentAccountOption({ accounts, options, value }) {
+  const id = Number(value);
+  if (!value || options.some((account) => account.id === id)) return null;
+  return (
+    <option value={value} disabled>
+      {getAccountName(accounts, id) || DELETED_ACCOUNT_LABEL}
+    </option>
+  );
+}
+
+// Subdivisión de un lado de la transferencia (no se edita en este modal): se
+// conserva solo si la cuenta de ese lado no cambió, porque los ids de subdivisión
+// son de cada cuenta.
+const keptSubaccount = (originalAccountId, originalSubaccountId, newAccountId) =>
+  originalAccountId === newAccountId ? (originalSubaccountId ?? null) : null;
+
 // Modal "Editar movimiento": arma el objeto de cambios y lo entrega a `onSave`.
 // La moneda del movimiento no cambia: el monto se escribe en esa moneda y solo se
 // ofrecen cuentas de esa moneda (nunca se convierte entre monedas).
@@ -341,11 +365,15 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
   const hasAmount = parseAmountInput(amount, currency) > 0;
   const [description, setDescription] = useState(transaction.description || '');
   const [accountId, setAccountId] = useState(transaction.accountId || currencyAccounts[0]?.id);
-  const [fromAccountId, setFromAccountId] = useState(transaction.fromAccountId || currencyAccounts[0]?.id);
-  const [toAccountId, setToAccountId] = useState(transaction.toAccountId || currencyAccounts[1]?.id || currencyAccounts[0]?.id);
+  const initialFromAccountId = transaction.fromAccountId || currencyAccounts[0]?.id;
+  const [fromAccountId, setFromAccountId] = useState(initialFromAccountId);
+  // Por defecto el destino es otra cuenta de la moneda; vacío si no hay otra.
+  const [toAccountId, setToAccountId] = useState(
+    () => transaction.toAccountId || currencyAccounts.find((account) => account.id !== initialFromAccountId)?.id || '',
+  );
   const [categoryId, setCategoryId] = useState(transaction.categoryId || '');
   const [subaccountId, setSubaccountId] = useState(transaction.subaccountId || '');
-  const [date, setDate] = useState(transaction.date);
+  const [date, setDate] = useState(transaction.date || '');
   const [saving, setSaving] = useState(false);
 
   const filteredCategories = categories.filter((category) => category.type === type);
@@ -355,6 +383,17 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
     [currencyAccounts, accountId],
   );
   const subaccounts = selectedAccount?.subaccounts || [];
+  // El destino de una transferencia nunca puede ser el origen.
+  const toAccountOptions = currencyAccounts.filter((account) => account.id !== Number(fromAccountId));
+
+  // Cambia el tipo y descarta la subdivisión. La categoría se descarta si no es del
+  // tipo nuevo (las transferencias no tienen categoría).
+  const handleTypeChange = (newType) => {
+    setType(newType);
+    setSubaccountId('');
+    const category = categories.find((item) => item.id === Number(categoryId));
+    if (category && category.type !== newType) setCategoryId('');
+  };
 
   // Al cambiar de cuenta se descarta la subdivisión elegida.
   const handleAccountChange = (value) => {
@@ -362,33 +401,62 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
     setSubaccountId('');
   };
 
+  // Si el origen nuevo es la cuenta de destino, el destino pasa a la primera otra
+  // cuenta de la moneda (o queda vacío si no hay otra).
+  const handleFromAccountChange = (value) => {
+    setFromAccountId(value);
+    if (Number(value) !== Number(toAccountId)) return;
+    setToAccountId(currencyAccounts.find((account) => account.id !== Number(value))?.id ?? '');
+  };
+
+  const buildUpdates = () => {
+    const common = { type, amount: parseAmountInput(amount, currency), description, date };
+    if (isTransfer) {
+      const newFromAccountId = parseInt(fromAccountId);
+      const newToAccountId = parseInt(toAccountId);
+      return {
+        ...common,
+        categoryId: null,
+        subaccountId: null,
+        accountId: null,
+        fromAccountId: newFromAccountId,
+        toAccountId: newToAccountId,
+        fromSubaccountId: keptSubaccount(transaction.fromAccountId, transaction.fromSubaccountId, newFromAccountId),
+        toSubaccountId: keptSubaccount(transaction.toAccountId, transaction.toSubaccountId, newToAccountId),
+      };
+    }
+    return {
+      ...common,
+      categoryId: categoryId ? parseInt(categoryId) : null,
+      subaccountId: subaccountId ? Number(subaccountId) : null,
+      accountId: parseInt(accountId),
+      fromAccountId: null,
+      toAccountId: null,
+      fromSubaccountId: null,
+      toSubaccountId: null,
+    };
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!hasAmount) return;
+    // Sin fecha el movimiento no aparecería en ningún mes, aunque su plata ya se movió.
+    if (!hasAmount || !date) return;
+
+    if (isTransfer && (!fromAccountId || !toAccountId)) {
+      alert('Se necesitan dos cuentas de la misma moneda para transferir');
+      return;
+    }
+    if (isTransfer && Number(fromAccountId) === Number(toAccountId)) {
+      alert('Las cuentas deben ser diferentes');
+      return;
+    }
 
     setSaving(true);
     try {
-      const updates = {
-        type,
-        amount: parseAmountInput(amount, currency),
-        description,
-        date,
-        categoryId: isTransfer ? null : categoryId ? parseInt(categoryId) : null,
-        subaccountId: isTransfer ? null : subaccountId ? Number(subaccountId) : null,
-      };
-      if (isTransfer) {
-        updates.fromAccountId = parseInt(fromAccountId);
-        updates.toAccountId = parseInt(toAccountId);
-        updates.accountId = null;
-      } else {
-        updates.accountId = parseInt(accountId);
-        updates.fromAccountId = null;
-        updates.toAccountId = null;
-      }
-      await onSave(updates);
+      await onSave(buildUpdates());
     } catch (error) {
-      console.error('Error:', error);
-      alert('Error al guardar');
+      console.error('Error al guardar el movimiento:', error);
+      alert(userMessage(error, 'Error al guardar'));
     } finally {
       setSaving(false);
     }
@@ -400,10 +468,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
         <div className="flex gap-2">
           <button
             type="button"
-            onClick={() => {
-              setType('expense');
-              setSubaccountId('');
-            }}
+            onClick={() => handleTypeChange('expense')}
             className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'expense' ? 'bg-[#ff6b6b] text-white' : 'bg-[#262626] text-[#666]'}`}
           >
             <TrendingDown size={18} />
@@ -411,10 +476,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
           </button>
           <button
             type="button"
-            onClick={() => {
-              setType('income');
-              setSubaccountId('');
-            }}
+            onClick={() => handleTypeChange('income')}
             className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'income' ? 'bg-[#00d09c] text-white' : 'bg-[#262626] text-[#666]'}`}
           >
             <TrendingUp size={18} />
@@ -422,10 +484,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
           </button>
           <button
             type="button"
-            onClick={() => {
-              setType('transfer');
-              setSubaccountId('');
-            }}
+            onClick={() => handleTypeChange('transfer')}
             className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'transfer' ? 'bg-[#8b5cf6] text-white' : 'bg-[#262626] text-[#666]'}`}
           >
             <ArrowLeftRight size={18} />
@@ -454,9 +513,10 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
               <label className="text-[#666] text-sm mb-2 block">Desde</label>
               <select
                 value={fromAccountId}
-                onChange={(e) => setFromAccountId(e.target.value)}
+                onChange={(e) => handleFromAccountChange(e.target.value)}
                 className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
               >
+                <CurrentAccountOption accounts={accounts} options={currencyAccounts} value={fromAccountId} />
                 {currencyAccounts.map((account) => (
                   <option key={account.id} value={account.id}>
                     {account.name}
@@ -471,13 +531,12 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
                 onChange={(e) => setToAccountId(e.target.value)}
                 className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
               >
-                {currencyAccounts
-                  .filter((account) => account.id !== parseInt(fromAccountId))
-                  .map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name}
-                    </option>
-                  ))}
+                <CurrentAccountOption accounts={accounts} options={toAccountOptions} value={toAccountId} />
+                {toAccountOptions.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name}
+                  </option>
+                ))}
               </select>
             </div>
           </>
@@ -490,6 +549,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
                 onChange={(e) => handleAccountChange(e.target.value)}
                 className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
               >
+                <CurrentAccountOption accounts={accounts} options={currencyAccounts} value={accountId} />
                 {currencyAccounts.map((account) => (
                   <option key={account.id} value={account.id}>
                     {account.name}
@@ -552,6 +612,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
             value={date}
             onChange={(e) => setDate(e.target.value)}
             className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white"
+            required
           />
         </div>
 
@@ -561,7 +622,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
           </button>
           <button
             type="submit"
-            disabled={saving || !hasAmount}
+            disabled={saving || !hasAmount || !date}
             className={`flex-1 py-4 rounded-xl font-semibold text-white disabled:opacity-50 ${type === 'expense' ? 'bg-[#ff6b6b]' : type === 'income' ? 'bg-[#00d09c]' : 'bg-[#8b5cf6]'}`}
           >
             {saving ? 'Guardando...' : 'Guardar'}

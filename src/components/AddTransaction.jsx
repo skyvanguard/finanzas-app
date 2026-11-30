@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ArrowLeftRight, ChevronDown, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { addTransaction, addTransfer } from '../db/database';
+import { userMessage } from '../domain/errors';
 import {
   CURRENCIES,
   DEFAULT_CURRENCY,
@@ -24,6 +25,18 @@ const destinationsFor = (accounts, sourceId) => {
   );
 };
 
+// Destino para el origen `sourceId`: se conserva `currentId` si sigue siendo un
+// destino válido; si no, la primera cuenta compatible, o vacío si no hay ninguna
+// (para no mostrar una cuenta de otra moneda).
+const keepOrFirstDestination = (accounts, sourceId, currentId) => {
+  const candidates = destinationsFor(accounts, sourceId);
+  const isCurrentValid = candidates.some((account) => account.id === Number(currentId));
+  return isCurrentValid ? currentId : (candidates[0]?.id ?? '');
+};
+
+// El monto sugerido solo cuenta si es mayor que cero (0 no se muestra ni se usa).
+const hasDefaultAmount = (category) => Number(category.defaultAmount) > 0;
+
 // Modal para cargar un gasto, un ingreso o una transferencia entre cuentas
 // (opcionalmente entre subdivisiones), con selector de categoría a pantalla completa.
 // El monto se escribe en la moneda de la cuenta elegida (la de origen, en transferencias).
@@ -31,6 +44,9 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
   const [type, setType] = useState('expense');
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
+  // Última descripción autocompletada desde una categoría: mientras el texto siga
+  // siendo ese, elegir otra categoría lo reemplaza; si el usuario lo cambió, no.
+  const [autoDescription, setAutoDescription] = useState('');
   const [accountId, setAccountId] = useState(accounts[0]?.id || '');
   const [toAccountId, setToAccountId] = useState('');
   const [categoryId, setCategoryId] = useState('');
@@ -70,12 +86,39 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
     destinationAccounts.length === 0 &&
     accounts.some((account) => account.id !== Number(accountId));
 
-  // Preselecciona la primera cuenta de destino si todavía no hay ninguna elegida.
-  useEffect(() => {
-    if (destinationAccounts.length > 0 && !toAccountId) {
-      setToAccountId(destinationAccounts[0].id);
+  // Cambia la cuenta de destino y, si de verdad cambió, descarta la subdivisión de
+  // destino: los ids de subdivisión son de cada cuenta, así que la plata podría
+  // caer en otra subdivisión de la cuenta nueva.
+  const changeDestination = (newToAccountId) => {
+    if (Number(newToAccountId) === Number(toAccountId)) return;
+    setToAccountId(newToAccountId);
+    setToSubaccountId('');
+  };
+
+  // Guarda el movimiento en la base de datos (transferencia, ingreso o gasto).
+  const saveMovement = () => {
+    const parsedAmount = parseAmountInput(amount, currency);
+    if (isTransfer) {
+      return addTransfer({
+        amount: parsedAmount,
+        description,
+        fromAccountId: Number(accountId),
+        toAccountId: Number(toAccountId),
+        fromSubaccountId: fromSubaccountId ? Number(fromSubaccountId) : null,
+        toSubaccountId: toSubaccountId ? Number(toSubaccountId) : null,
+        date,
+      });
     }
-  }, [destinationAccounts]);
+    return addTransaction({
+      type,
+      amount: parsedAmount,
+      description,
+      accountId: Number(accountId),
+      categoryId: categoryId ? Number(categoryId) : null,
+      subaccountId: subaccountId ? Number(subaccountId) : null,
+      date,
+    });
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -88,33 +131,19 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
 
     setIsSaving(true);
     try {
-      if (isTransfer) {
-        await addTransfer({
-          amount: parseAmountInput(amount, currency),
-          description,
-          fromAccountId: Number(accountId),
-          toAccountId: Number(toAccountId),
-          fromSubaccountId: fromSubaccountId ? Number(fromSubaccountId) : null,
-          toSubaccountId: toSubaccountId ? Number(toSubaccountId) : null,
-          date,
-        });
-      } else {
-        await addTransaction({
-          type,
-          amount: parseAmountInput(amount, currency),
-          description,
-          accountId: Number(accountId),
-          categoryId: categoryId ? Number(categoryId) : null,
-          subaccountId: subaccountId ? Number(subaccountId) : null,
-          date,
-        });
-      }
+      await saveMovement();
+    } catch (error) {
+      console.error('Error al guardar el movimiento:', error);
+      alert(userMessage(error, 'Error al guardar'));
+      setIsSaving(false);
+      return;
+    }
+    // Ya quedó guardado: un error de aquí en adelante no es "Error al guardar" (solo se
+    // registra), y el botón sigue deshabilitado para no guardar el mismo movimiento dos veces.
+    try {
       onSave();
     } catch (error) {
-      console.error('Error:', error);
-      alert('Error al guardar');
-    } finally {
-      setIsSaving(false);
+      console.error('Error después de guardar el movimiento:', error);
     }
   };
 
@@ -124,47 +153,44 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
     setAmount(formatAmountInput(e.target.value, currency));
   };
 
-  // Al elegir categoría se autocompletan el monto y la descripción si están vacíos.
-  // El monto sugerido de la categoría está en guaraníes: solo se usa en cuentas en guaraníes.
+  // Al elegir categoría se autocompleta el monto si está vacío. La descripción se
+  // autocompleta si está vacía o si todavía es la que puso otra categoría; el texto
+  // que escribió el usuario nunca se pisa. El monto sugerido de la categoría está en
+  // guaraníes: solo se usa en cuentas en guaraníes.
   const handleSelectCategory = (category) => {
     setCategoryId(category.id.toString());
-    if (category.defaultAmount && !amount && currency === DEFAULT_CURRENCY) {
+    if (hasDefaultAmount(category) && !amount && currency === DEFAULT_CURRENCY) {
       setAmount(formatAmountInput(category.defaultAmount.toString(), DEFAULT_CURRENCY));
     }
-    if (!description && category.name) setDescription(category.name);
+    const isDescriptionAuto = !description || description === autoDescription;
+    if (isDescriptionAuto && category.name) {
+      setDescription(category.name);
+      setAutoDescription(category.name);
+    }
     setShowCategoryPicker(false);
   };
 
+  // Al pasar a "Transferir" se conserva el destino ya elegido si sigue siendo válido.
   const handleTypeChange = (newType) => {
     setType(newType);
     setCategoryId('');
     setSubaccountId('');
     setFromSubaccountId('');
     setToSubaccountId('');
-    // Sin destino compatible queda vacío, para no mostrar una cuenta de otra moneda.
-    if (newType === 'transfer') {
-      const otherAccounts = destinationsFor(accounts, accountId);
-      setToAccountId(otherAccounts[0]?.id ?? '');
-    }
+    if (newType === 'transfer') changeDestination(keepOrFirstDestination(accounts, accountId, toAccountId));
   };
 
   // Cambia la cuenta (de origen) y limpia las subdivisiones de origen. Si la cuenta
   // nueva es de otra moneda, borra el monto (el mismo número vale otra cosa). En una
   // transferencia, si el destino quedó igual al origen o en otra moneda, lo mueve a la
-  // primera cuenta compatible, o lo vacía si no hay, y descarta la subdivisión de
-  // destino (los ids de subdivisión son de cada cuenta).
+  // primera cuenta compatible, o lo vacía si no hay.
   const handleAccountChange = (newAccountId) => {
     const newAccount = accounts.find((account) => account.id === Number(newAccountId));
     if (currencyOf(newAccount) !== currency) setAmount('');
     setAccountId(newAccountId);
     setSubaccountId('');
     setFromSubaccountId('');
-    if (!isTransfer) return;
-    const otherAccounts = destinationsFor(accounts, newAccountId);
-    const isDestinationValid = otherAccounts.some((account) => account.id === Number(toAccountId));
-    if (isDestinationValid) return;
-    setToAccountId(otherAccounts[0]?.id ?? '');
-    setToSubaccountId('');
+    if (isTransfer) changeDestination(keepOrFirstDestination(accounts, newAccountId, toAccountId));
   };
 
   return (
@@ -267,7 +293,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
               <div className="relative">
                 <select
                   value={toAccountId}
-                  onChange={(e) => setToAccountId(e.target.value)}
+                  onChange={(e) => changeDestination(e.target.value)}
                   className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white appearance-none cursor-pointer border-none outline-none"
                   required
                 >
@@ -457,7 +483,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                     <div className="w-4 h-4 rounded-full" style={{ background: category.color }} />
                   </div>
                   <p className="text-white font-medium text-sm">{category.name}</p>
-                  {category.defaultAmount && (
+                  {hasDefaultAmount(category) && (
                     <span className="text-xs text-[#8b5cf6]">{formatAmount(category.defaultAmount)} Gs</span>
                   )}
                 </button>

@@ -34,11 +34,32 @@ import {
   parseAmountInput,
   totalsByCurrency,
 } from '../domain/money';
+import { userMessage } from '../domain/errors';
 import { ACCOUNT_TYPES, COLORS } from '../constants/colors';
 import { FormModal } from './FormModal';
 
+// Saldos de cuentas y montos asignados pueden ser negativos: el input conserva el "-".
+const SIGNED = { allowNegative: true };
+
+// La cuenta de efectivo no se borra ni cambia de tipo.
+const CASH_TYPE = 'cash';
+
 // Texto con que arranca un input al editar; vacío si el monto no está guardado.
 const toInputText = (minorUnits, currency) => (minorUnits == null ? '' : amountToInput(minorUnits, currency));
+
+// Regla para asignar a una subdivisión: 0 o negativo siempre se permite; un monto
+// positivo no puede superar lo que queda disponible en la cuenta.
+const exceedsAvailable = (allocated, available) => allocated > 0 && allocated > available;
+
+const maxAvailableMessage = (available, currency) =>
+  `El monto máximo disponible es ${formatAmount(available, currency)} ${currencyUnit(currency)}`;
+
+// Ancho (en %) de una subdivisión en la barra de reparto, siempre entre 0 y 100.
+const allocationWidth = (allocated, balance) => {
+  if (!(balance > 0)) return 0;
+  const percent = (allocated / balance) * 100;
+  return Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+};
 
 // Formulario para crear una cuenta. Elegir un tipo también aplica su color por defecto.
 // La moneda se elige acá y no se puede cambiar después.
@@ -67,14 +88,14 @@ function NewAccountForm({ onClose, onSave }) {
         name: name.trim(),
         type,
         currency,
-        balance: parseAmountInput(balance, currency),
+        balance: parseAmountInput(balance, currency, SIGNED),
         color,
         icon: type,
       });
       onSave();
     } catch (error) {
       console.error('Error:', error);
-      alert('Error al guardar');
+      alert(userMessage(error, 'Error al guardar'));
       setIsSaving(false);
     }
   };
@@ -149,7 +170,7 @@ function NewAccountForm({ onClose, onSave }) {
             <input
               type="text"
               inputMode={amountInputMode(currency)}
-              value={formatAmountInput(balance, currency)}
+              value={formatAmountInput(balance, currency, SIGNED)}
               onChange={(e) => setBalance(e.target.value)}
               placeholder="0"
               className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
@@ -204,8 +225,8 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, curre
     if (!name.trim() || isSaving) return;
 
     const allocated = parseAmountInput(amount, currency);
-    if (allocated > available) {
-      alert(`El monto máximo disponible es ${formatAmount(available, currency)} ${currencyUnit(currency)}`);
+    if (exceedsAvailable(allocated, available)) {
+      alert(maxAvailableMessage(available, currency));
       return;
     }
 
@@ -215,7 +236,7 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, curre
       onSave();
     } catch (error) {
       console.error('Error:', error);
-      alert('Error al guardar');
+      alert(userMessage(error, 'Error al guardar'));
       setIsSaving(false);
     }
   };
@@ -236,7 +257,7 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, curre
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Ej: Fisco, Ahorros, Préstamo..."
+            placeholder="Ej: Ahorros, Vacaciones, Emergencias..."
             className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
             autoFocus
           />
@@ -303,19 +324,42 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
   const totalAllocated = subaccounts.reduce((sum, sub) => sum + (sub.allocated || 0), 0);
   const unallocated = account.balance - totalAllocated;
 
-  const handleSaveSubaccount = async (subaccountId) => {
-    await updateSubaccount(account.id, subaccountId, {
-      name: editName.trim() || undefined,
-      allocated: parseAmountInput(editAmount, currency),
-    });
-    setEditingSubaccountId(null);
-    onRefresh();
+  const startEditingSubaccount = (sub) => {
+    setEditingSubaccountId(sub.id);
+    setEditAmount(toInputText(sub.allocated, currency));
+    setEditName(sub.name ?? '');
+  };
+
+  const handleSaveSubaccount = async (sub) => {
+    const currentAllocated = sub.allocated || 0;
+    const allocated = parseAmountInput(editAmount, currency, SIGNED);
+    // Lo disponible para esta subdivisión incluye lo que ya tiene asignado. Mantener
+    // o bajar el monto nunca empeora el reparto, así que solo se valida si sube.
+    const available = unallocated + currentAllocated;
+    if (allocated > currentAllocated && exceedsAvailable(allocated, available)) {
+      alert(maxAvailableMessage(available, currency));
+      return;
+    }
+
+    try {
+      // Nombre vacío: se conserva el anterior.
+      await updateSubaccount(account.id, sub.id, { name: editName.trim() || sub.name, allocated });
+      setEditingSubaccountId(null);
+      onRefresh();
+    } catch (error) {
+      console.error('Error:', error);
+      alert(userMessage(error, 'Error al guardar'));
+    }
   };
 
   const handleDeleteSubaccount = async (subaccountId, subaccountName) => {
-    if (confirm(`¿Eliminar "${subaccountName}"?`)) {
+    if (!confirm(`¿Eliminar "${subaccountName}"?`)) return;
+    try {
       await deleteSubaccount(account.id, subaccountId);
       onRefresh();
+    } catch (error) {
+      console.error('Error:', error);
+      alert(userMessage(error, 'Error al eliminar'));
     }
   };
 
@@ -348,7 +392,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
               <button onClick={() => onEdit(account)} className="p-2 text-[#8b5cf6]">
                 <PenLine size={16} />
               </button>
-              {account.type !== 'cash' && (
+              {account.type !== CASH_TYPE && (
                 <button onClick={() => onDelete(account)} className="p-2 text-[#ff6b6b]">
                   <Trash2 size={16} />
                 </button>
@@ -364,7 +408,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                     key={sub.id}
                     className="h-full"
                     style={{
-                      width: `${(sub.allocated / account.balance) * 100}%`,
+                      width: `${allocationWidth(sub.allocated, account.balance)}%`,
                       backgroundColor: sub.color,
                     }}
                   />
@@ -404,7 +448,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                         <input
                           type="text"
                           inputMode={amountInputMode(currency)}
-                          value={formatAmountInput(editAmount, currency)}
+                          value={formatAmountInput(editAmount, currency, SIGNED)}
                           onChange={(e) => setEditAmount(e.target.value)}
                           placeholder="Monto"
                           className="w-full bg-[#262626] rounded-lg px-3 py-2 text-sm text-white"
@@ -414,7 +458,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                         </span>
                       </div>
                       <button
-                        onClick={() => handleSaveSubaccount(sub.id)}
+                        onClick={() => handleSaveSubaccount(sub)}
                         className="p-2 text-[#00d09c] bg-[#00d09c]/10 rounded-lg"
                       >
                         <Check size={16} />
@@ -437,11 +481,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                       {showBalance ? formatListAmount(sub.allocated, currency) : '••••'}
                     </span>
                     <button
-                      onClick={() => {
-                        setEditingSubaccountId(sub.id);
-                        setEditAmount(toInputText(sub.allocated, currency));
-                        setEditName(sub.name);
-                      }}
+                      onClick={() => startEditingSubaccount(sub)}
                       className="p-1.5 text-[#8b5cf6]"
                     >
                       <PenLine size={14} />
@@ -494,10 +534,29 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
   );
 }
 
+// Tipo de la cuenta de efectivo: solo se muestra, porque no se puede cambiar.
+function ReadOnlyAccountType({ typeId }) {
+  const accountType = ACCOUNT_TYPES.find((option) => option.id === typeId);
+  const Icon = accountType?.icon || Wallet;
+  return (
+    <div>
+      <label className="text-[#888] text-sm mb-2 block">Tipo de cuenta</label>
+      <div className="w-full bg-[#262626] rounded-xl px-4 py-4 flex items-center gap-3">
+        <Icon size={24} className="text-[#666]" />
+        <span className="text-white text-lg">{accountType?.label}</span>
+      </div>
+      <p className="text-[#555] text-xs mt-2">El tipo de la cuenta de efectivo no se puede cambiar</p>
+    </div>
+  );
+}
+
 // Formulario para editar nombre, tipo, saldo y color de una cuenta existente.
-// La moneda solo se muestra: no se puede cambiar.
+// La moneda solo se muestra: no se puede cambiar. La cuenta de efectivo tampoco
+// cambia de tipo (no se puede borrar) y ninguna otra puede pasar a ser de efectivo.
 function EditAccountForm({ account, onClose, onSave }) {
   const currency = currencyOf(account);
+  const isCash = account.type === CASH_TYPE;
+  const selectableTypes = ACCOUNT_TYPES.filter((accountType) => accountType.id !== CASH_TYPE);
   const [name, setName] = useState(account.name);
   const [type, setType] = useState(account.type);
   const [balance, setBalance] = useState(toInputText(account.balance, currency));
@@ -508,19 +567,20 @@ function EditAccountForm({ account, onClose, onSave }) {
     e.preventDefault();
     if (!name.trim() || isSaving) return;
 
+    const savedType = isCash ? CASH_TYPE : type;
     setIsSaving(true);
     try {
       await updateAccount(account.id, {
         name: name.trim(),
-        type,
-        balance: parseAmountInput(balance, currency),
+        type: savedType,
+        balance: parseAmountInput(balance, currency, SIGNED),
         color,
-        icon: type,
+        icon: savedType,
       });
       onSave();
     } catch (error) {
       console.error('Error:', error);
-      alert('Error al guardar');
+      alert(userMessage(error, 'Error al guardar'));
       setIsSaving(false);
     }
   };
@@ -539,28 +599,32 @@ function EditAccountForm({ account, onClose, onSave }) {
           />
         </div>
 
-        <div>
-          <label className="text-[#888] text-sm mb-3 block">Tipo de cuenta</label>
-          <div className="grid grid-cols-2 gap-3">
-            {ACCOUNT_TYPES.map((accountType) => {
-              const Icon = accountType.icon;
-              const isSelected = type === accountType.id;
-              return (
-                <button
-                  key={accountType.id}
-                  type="button"
-                  onClick={() => setType(accountType.id)}
-                  className={`p-4 rounded-xl flex items-center gap-3 border-2 transition-all ${isSelected ? 'bg-[#8b5cf6] border-[#8b5cf6]' : 'bg-[#262626] border-[#262626]'}`}
-                >
-                  <Icon size={24} className={isSelected ? 'text-white' : 'text-[#666]'} />
-                  <span className={`font-medium ${isSelected ? 'text-white' : 'text-[#888]'}`}>
-                    {accountType.label}
-                  </span>
-                </button>
-              );
-            })}
+        {isCash ? (
+          <ReadOnlyAccountType typeId={account.type} />
+        ) : (
+          <div>
+            <label className="text-[#888] text-sm mb-3 block">Tipo de cuenta</label>
+            <div className="grid grid-cols-2 gap-3">
+              {selectableTypes.map((accountType) => {
+                const Icon = accountType.icon;
+                const isSelected = type === accountType.id;
+                return (
+                  <button
+                    key={accountType.id}
+                    type="button"
+                    onClick={() => setType(accountType.id)}
+                    className={`p-4 rounded-xl flex items-center gap-3 border-2 transition-all ${isSelected ? 'bg-[#8b5cf6] border-[#8b5cf6]' : 'bg-[#262626] border-[#262626]'}`}
+                  >
+                    <Icon size={24} className={isSelected ? 'text-white' : 'text-[#666]'} />
+                    <span className={`font-medium ${isSelected ? 'text-white' : 'text-[#888]'}`}>
+                      {accountType.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
 
         <div>
           <label className="text-[#888] text-sm mb-2 block">Moneda</label>
@@ -577,7 +641,7 @@ function EditAccountForm({ account, onClose, onSave }) {
             <input
               type="text"
               inputMode={amountInputMode(currency)}
-              value={formatAmountInput(balance, currency)}
+              value={formatAmountInput(balance, currency, SIGNED)}
               onChange={(e) => setBalance(e.target.value)}
               className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
             />
@@ -633,9 +697,13 @@ export default function Accounts({ accounts, onRefresh, showBalance, toggleBalan
   const totalCurrencies = CURRENCY_CODES.filter((code) => totals[code] !== undefined);
 
   const handleDelete = async (account) => {
-    if (confirm(`¿Eliminar "${account.name}"?`)) {
+    if (!confirm(`¿Eliminar "${account.name}"?`)) return;
+    try {
       await deleteAccount(account.id);
       onRefresh();
+    } catch (error) {
+      console.error('Error:', error);
+      alert(userMessage(error, 'Error al eliminar'));
     }
   };
 
