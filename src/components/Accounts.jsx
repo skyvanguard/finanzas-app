@@ -20,17 +20,42 @@ import {
   updateAccount,
   updateSubaccount,
 } from '../db/database';
-import { fmt, fmtInput, parseAmount } from '../utils/formatting';
+import {
+  CURRENCIES,
+  CURRENCY_CODES,
+  DEFAULT_CURRENCY,
+  amountInputMode,
+  amountToInput,
+  currencyOf,
+  currencyUnit,
+  formatAmount,
+  formatAmountInput,
+  formatListAmount,
+  parseAmountInput,
+  totalsByCurrency,
+} from '../domain/money';
 import { ACCOUNT_TYPES, COLORS } from '../constants/colors';
 import { FormModal } from './FormModal';
 
+// Texto con que arranca un input al editar; vacío si el monto no está guardado.
+const toInputText = (minorUnits, currency) => (minorUnits == null ? '' : amountToInput(minorUnits, currency));
+
 // Formulario para crear una cuenta. Elegir un tipo también aplica su color por defecto.
+// La moneda se elige acá y no se puede cambiar después.
 function NewAccountForm({ onClose, onSave }) {
   const [name, setName] = useState('');
   const [type, setType] = useState('digital');
+  const [currency, setCurrency] = useState(DEFAULT_CURRENCY);
   const [balance, setBalance] = useState('');
   const [color, setColor] = useState(COLORS[1]);
   const [isSaving, setIsSaving] = useState(false);
+
+  const handleCurrencyChange = (nextCurrency) => {
+    if (nextCurrency === currency) return;
+    setCurrency(nextCurrency);
+    // El saldo escrito estaba en la otra moneda: se borra para no reinterpretarlo.
+    setBalance('');
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -38,7 +63,14 @@ function NewAccountForm({ onClose, onSave }) {
 
     setIsSaving(true);
     try {
-      await addAccount({ name: name.trim(), type, balance: parseAmount(balance), color, icon: type });
+      await addAccount({
+        name: name.trim(),
+        type,
+        currency,
+        balance: parseAmountInput(balance, currency),
+        color,
+        icon: type,
+      });
       onSave();
     } catch (error) {
       console.error('Error:', error);
@@ -89,17 +121,42 @@ function NewAccountForm({ onClose, onSave }) {
         </div>
 
         <div>
+          <label className="text-[#888] text-sm mb-3 block">Moneda</label>
+          <div className="grid grid-cols-2 gap-3">
+            {CURRENCY_CODES.map((code) => {
+              const isSelected = currency === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => handleCurrencyChange(code)}
+                  className={`p-4 rounded-xl flex items-center gap-3 border-2 transition-all ${isSelected ? 'bg-[#8b5cf6] border-[#8b5cf6]' : 'bg-[#262626] border-[#262626]'}`}
+                >
+                  <span className={`font-bold ${isSelected ? 'text-white' : 'text-[#666]'}`}>{currencyUnit(code)}</span>
+                  <span className={`font-medium ${isSelected ? 'text-white' : 'text-[#888]'}`}>
+                    {CURRENCIES[code].name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[#555] text-xs mt-2">No se puede cambiar después de crear la cuenta</p>
+        </div>
+
+        <div>
           <label className="text-[#888] text-sm mb-2 block">Balance inicial</label>
           <div className="relative">
             <input
               type="text"
-              inputMode="numeric"
-              value={fmtInput(balance)}
+              inputMode={amountInputMode(currency)}
+              value={formatAmountInput(balance, currency)}
               onChange={(e) => setBalance(e.target.value)}
               placeholder="0"
               className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
             />
-            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] text-lg">Gs</span>
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] text-lg">
+              {currencyUnit(currency)}
+            </span>
           </div>
         </div>
 
@@ -133,7 +190,8 @@ function NewAccountForm({ onClose, onSave }) {
 }
 
 // Formulario para crear una subdivisión; el monto no puede superar lo que queda sin asignar.
-function NewSubaccountForm({ accountId, accountBalance, existingAllocated, onClose, onSave }) {
+// `currency` es la moneda de la cuenta: el monto asignado se expresa en ella.
+function NewSubaccountForm({ accountId, accountBalance, existingAllocated, currency, onClose, onSave }) {
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [color, setColor] = useState(COLORS[0]);
@@ -145,9 +203,9 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, onClo
     e.preventDefault();
     if (!name.trim() || isSaving) return;
 
-    const allocated = parseAmount(amount);
+    const allocated = parseAmountInput(amount, currency);
     if (allocated > available) {
-      alert(`El monto máximo disponible es ${fmt(available)} Gs`);
+      alert(`El monto máximo disponible es ${formatAmount(available, currency)} ${currencyUnit(currency)}`);
       return;
     }
 
@@ -168,7 +226,7 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, onClo
         <div className="bg-[#262626] rounded-xl p-4">
           <p className="text-[#888] text-sm">Disponible para asignar</p>
           <p className="text-white text-xl font-bold">
-            {fmt(available)} <span className="text-[#666] text-sm">Gs</span>
+            {formatAmount(available, currency)} <span className="text-[#666] text-sm">{currencyUnit(currency)}</span>
           </p>
         </div>
 
@@ -189,13 +247,15 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, onClo
           <div className="relative">
             <input
               type="text"
-              inputMode="numeric"
-              value={fmtInput(amount)}
+              inputMode={amountInputMode(currency)}
+              value={formatAmountInput(amount, currency)}
               onChange={(e) => setAmount(e.target.value)}
               placeholder="0"
               className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
             />
-            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] text-lg">Gs</span>
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] text-lg">
+              {currencyUnit(currency)}
+            </span>
           </div>
         </div>
 
@@ -238,6 +298,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
   const [editName, setEditName] = useState('');
 
   const Icon = ACCOUNT_TYPES.find((accountType) => accountType.id === account.type)?.icon || Wallet;
+  const currency = currencyOf(account);
   const subaccounts = account.subaccounts || [];
   const totalAllocated = subaccounts.reduce((sum, sub) => sum + (sub.allocated || 0), 0);
   const unallocated = account.balance - totalAllocated;
@@ -245,7 +306,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
   const handleSaveSubaccount = async (subaccountId) => {
     await updateSubaccount(account.id, subaccountId, {
       name: editName.trim() || undefined,
-      allocated: parseAmount(editAmount),
+      allocated: parseAmountInput(editAmount, currency),
     });
     setEditingSubaccountId(null);
     onRefresh();
@@ -282,7 +343,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
             </div>
             <div className="flex items-center gap-1">
               <p className={`font-semibold ${account.balance >= 0 ? 'text-white' : 'text-[#ff6b6b]'}`}>
-                {showBalance ? fmt(account.balance) : '••••'}
+                {showBalance ? formatListAmount(account.balance, currency) : '••••'}
               </p>
               <button onClick={() => onEdit(account)} className="p-2 text-[#8b5cf6]">
                 <PenLine size={16} />
@@ -340,13 +401,15 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                       <div className="relative flex-1">
                         <input
                           type="text"
-                          inputMode="numeric"
-                          value={fmtInput(editAmount)}
+                          inputMode={amountInputMode(currency)}
+                          value={formatAmountInput(editAmount, currency)}
                           onChange={(e) => setEditAmount(e.target.value)}
                           placeholder="Monto"
                           className="w-full bg-[#262626] rounded-lg px-3 py-2 text-sm text-white"
                         />
-                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[#666] text-xs">Gs</span>
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[#666] text-xs">
+                          {currencyUnit(currency)}
+                        </span>
                       </div>
                       <button
                         onClick={() => handleSaveSubaccount(sub.id)}
@@ -369,12 +432,12 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                       <p className="text-white text-sm truncate">{sub.name}</p>
                     </div>
                     <span className="text-white text-sm font-medium">
-                      {showBalance ? fmt(sub.allocated) : '••••'}
+                      {showBalance ? formatListAmount(sub.allocated, currency) : '••••'}
                     </span>
                     <button
                       onClick={() => {
                         setEditingSubaccountId(sub.id);
-                        setEditAmount(String(sub.allocated));
+                        setEditAmount(toInputText(sub.allocated, currency));
                         setEditName(sub.name);
                       }}
                       className="p-1.5 text-[#8b5cf6]"
@@ -398,7 +461,9 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                 <div className="flex-1">
                   <p className="text-[#888] text-sm">Sin asignar</p>
                 </div>
-                <span className="text-[#888] text-sm">{showBalance ? fmt(unallocated) : '••••'}</span>
+                <span className="text-[#888] text-sm">
+                  {showBalance ? formatListAmount(unallocated, currency) : '••••'}
+                </span>
               </div>
             )}
 
@@ -418,6 +483,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
           accountId={account.id}
           accountBalance={account.balance}
           existingAllocated={totalAllocated}
+          currency={currency}
           onClose={() => setShowNewSubaccount(false)}
           onSave={handleSubaccountCreated}
         />
@@ -427,10 +493,12 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
 }
 
 // Formulario para editar nombre, tipo, saldo y color de una cuenta existente.
+// La moneda solo se muestra: no se puede cambiar.
 function EditAccountForm({ account, onClose, onSave }) {
+  const currency = currencyOf(account);
   const [name, setName] = useState(account.name);
   const [type, setType] = useState(account.type);
-  const [balance, setBalance] = useState(String(account.balance));
+  const [balance, setBalance] = useState(toInputText(account.balance, currency));
   const [color, setColor] = useState(account.color || COLORS[0]);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -443,7 +511,7 @@ function EditAccountForm({ account, onClose, onSave }) {
       await updateAccount(account.id, {
         name: name.trim(),
         type,
-        balance: parseAmount(balance),
+        balance: parseAmountInput(balance, currency),
         color,
         icon: type,
       });
@@ -493,16 +561,27 @@ function EditAccountForm({ account, onClose, onSave }) {
         </div>
 
         <div>
+          <label className="text-[#888] text-sm mb-2 block">Moneda</label>
+          <div className="w-full bg-[#262626] rounded-xl px-4 py-4 flex items-center justify-between">
+            <span className="text-white text-lg">{CURRENCIES[currency].name}</span>
+            <span className="text-[#666] text-lg">{currencyUnit(currency)}</span>
+          </div>
+          <p className="text-[#555] text-xs mt-2">La moneda de una cuenta no se puede cambiar</p>
+        </div>
+
+        <div>
           <label className="text-[#888] text-sm mb-2 block">Balance actual</label>
           <div className="relative">
             <input
               type="text"
-              inputMode="numeric"
-              value={fmtInput(balance)}
+              inputMode={amountInputMode(currency)}
+              value={formatAmountInput(balance, currency)}
               onChange={(e) => setBalance(e.target.value)}
               className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
             />
-            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] text-lg">Gs</span>
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] text-lg">
+              {currencyUnit(currency)}
+            </span>
           </div>
         </div>
 
@@ -547,7 +626,9 @@ export default function Accounts({ accounts, onRefresh, showBalance, toggleBalan
   const [showNewAccount, setShowNewAccount] = useState(false);
   const [editingAccount, setEditingAccount] = useState(null);
 
-  const totalBalance = accounts.reduce((sum, account) => sum + account.balance, 0);
+  // Un total por moneda; los guaraníes siempre aparecen, el resto solo si hay cuentas.
+  const totals = totalsByCurrency(accounts);
+  const totalCurrencies = CURRENCY_CODES.filter((code) => totals[code] !== undefined);
 
   const handleDelete = async (account) => {
     if (confirm(`¿Eliminar "${account.name}"?`)) {
@@ -580,9 +661,12 @@ export default function Accounts({ accounts, onRefresh, showBalance, toggleBalan
               {showBalance ? <Eye size={20} /> : <EyeOff size={20} />}
             </button>
           </div>
-          <p className="text-white text-3xl font-bold tracking-tight">
-            {showBalance ? fmt(totalBalance) : '••••••••'} <span className="text-lg text-white/50">Gs</span>
-          </p>
+          {totalCurrencies.map((code) => (
+            <p key={code} className="text-white text-3xl font-bold tracking-tight">
+              {showBalance ? formatAmount(totals[code], code) : '••••••••'}{' '}
+              <span className="text-lg text-white/50">{currencyUnit(code)}</span>
+            </p>
+          ))}
         </div>
 
         {accounts.length > 0 && (

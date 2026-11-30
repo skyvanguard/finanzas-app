@@ -15,20 +15,39 @@ import {
 import { addLoan, deleteLoan, editLoan, payLoanInstallment } from '../db/database';
 import { getAccountName } from '../utils/dataHelpers';
 import { getDaysUntil } from '../utils/dateHelpers';
-import { fmt, fmtInput, parseAmount } from '../utils/formatting';
+import {
+  CURRENCIES,
+  CURRENCY_CODES,
+  DEFAULT_CURRENCY,
+  accountsInCurrency,
+  amountInputMode,
+  amountToInput,
+  currencyOf,
+  currencyUnit,
+  formatAmount,
+  formatAmountInput,
+  parseAmountInput,
+  sumByCurrency,
+} from '../domain/money';
 import { FormModal } from './FormModal';
 
 // Con esta cantidad de días (o menos) hasta el vencimiento, la cuota se resalta.
 const DUE_SOON_DAYS = 5;
 
-// Formulario vacío; la cuenta por defecto es la primera de la lista.
+const firstAccountIdIn = (accounts, currency) => accountsInCurrency(accounts, currency)[0]?.id || '';
+
+// Nombre de la moneda en minúsculas para las frases, p. ej. "dólares".
+const currencyNameLower = (currency) => CURRENCIES[currency].name.toLowerCase();
+
+// Formulario vacío en guaraníes; la cuenta por defecto es la primera en esa moneda.
 const createEmptyForm = (accounts) => ({
   name: '',
+  currency: DEFAULT_CURRENCY,
   totalInstallments: '',
   paidInstallments: '0',
   monthlyPayment: '',
   dueDay: '',
-  accountId: accounts[0]?.id || '',
+  accountId: firstAccountIdIn(accounts, DEFAULT_CURRENCY),
 });
 
 // Préstamos en cuotas: resumen mensual, préstamos activos con su progreso,
@@ -62,20 +81,29 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
     setPayingLoan(loan);
     // La cuenta guardada en el préstamo puede haberse borrado: preseleccionarla
     // dejaría el desplegable mostrando otra cuenta mientras el pago va a la borrada.
-    const loanAccountExists = accounts.some((account) => account.id === loan.accountId);
-    setPaymentAccountId(loanAccountExists ? loan.accountId : accounts[0]?.id || '');
+    // Además tiene que ser de la moneda del préstamo; si no, va la primera de esa moneda.
+    const compatibleAccounts = accountsInCurrency(accounts, currencyOf(loan));
+    const loanAccountUsable = compatibleAccounts.some((account) => account.id === loan.accountId);
+    setPaymentAccountId(loanAccountUsable ? loan.accountId : compatibleAccounts[0]?.id || '');
     setPaymentSubaccountId('');
   };
 
+  // Moneda del préstamo que se está pagando y cuentas que pueden pagarlo.
+  const paymentCurrency = currencyOf(payingLoan);
+  const paymentUnit = currencyUnit(paymentCurrency);
+  const paymentAccounts = useMemo(
+    () => accountsInCurrency(accounts, paymentCurrency),
+    [accounts, paymentCurrency],
+  );
   const paymentAccount = useMemo(
-    () => accounts.find((account) => account.id === Number(paymentAccountId)),
-    [accounts, paymentAccountId],
+    () => paymentAccounts.find((account) => account.id === Number(paymentAccountId)),
+    [paymentAccounts, paymentAccountId],
   );
   const paymentSubaccounts = paymentAccount?.subaccounts || [];
 
   // Registra la cuota como gasto en la cuenta elegida y luego suma una cuota pagada al préstamo.
   const handlePayment = async () => {
-    if (!payingLoan) return;
+    if (!payingLoan || !paymentAccount) return;
     setProcessingId(payingLoan.id);
     try {
       await payLoanInstallment(payingLoan.id, {
@@ -97,19 +125,25 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
     !formData.name || !formData.totalInstallments || !formData.monthlyPayment || !formData.dueDay;
 
   // Datos del préstamo tal como se guardan, a partir de los valores del formulario.
+  // La cuota queda en la unidad mínima de la moneda del formulario (centavos en dólares).
   const buildLoanData = () => ({
     name: formData.name.trim(),
     totalInstallments: parseInt(formData.totalInstallments),
     paidInstallments: parseInt(formData.paidInstallments) || 0,
-    monthlyPayment: parseAmount(formData.monthlyPayment),
+    monthlyPayment: parseAmountInput(formData.monthlyPayment, formData.currency),
     dueDay: parseInt(formData.dueDay),
     accountId: parseInt(formData.accountId),
   });
 
+  // La moneda solo se elige al crear; editLoan conserva la del préstamo.
   const handleCreate = async (e) => {
     e.preventDefault();
     if (isFormIncomplete()) return;
-    await addLoan({ ...buildLoanData(), startDate: format(new Date(), 'yyyy-MM-dd') });
+    await addLoan({
+      ...buildLoanData(),
+      currency: formData.currency,
+      startDate: format(new Date(), 'yyyy-MM-dd'),
+    });
     resetForm();
     setShowAddModal(false);
     onRefresh();
@@ -125,13 +159,22 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
   };
 
   const openEditModal = (loan) => {
+    const currency = currencyOf(loan);
+    // Como en el pago: la cuenta del préstamo solo se conserva si sigue existiendo y
+    // es de su moneda (si no, el desplegable mostraría una y se guardaría otra).
+    // Sin cuentas en esa moneda se deja la que tenía, para poder editar lo demás.
+    const compatibleIds = accountsInCurrency(accounts, currency).map((account) => account.id);
+    const accountId = compatibleIds.includes(loan.accountId)
+      ? loan.accountId
+      : (compatibleIds[0] ?? loan.accountId ?? '');
     setFormData({
       name: loan.name,
+      currency,
       totalInstallments: String(loan.totalInstallments),
       paidInstallments: String(loan.paidInstallments),
-      monthlyPayment: String(loan.monthlyPayment),
+      monthlyPayment: amountToInput(loan.monthlyPayment, currency),
       dueDay: String(loan.dueDay),
-      accountId: loan.accountId || accounts[0]?.id,
+      accountId,
     });
     setEditingLoan(loan);
   };
@@ -147,10 +190,34 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
     setFormData((prev) => ({ ...prev, [field]: value }));
   };
 
+  // Al cambiar de moneda se vacía la cuota (el texto escrito se interpretaría en
+  // otra unidad) y la cuenta pasa a la primera de la nueva moneda.
+  const changeFormCurrency = (currency) => {
+    setFormData((prev) =>
+      prev.currency === currency
+        ? prev
+        : { ...prev, currency, monthlyPayment: '', accountId: firstAccountIdIn(accounts, currency) },
+    );
+  };
+
   const activeLoans = loans.filter((loan) => loan.paidInstallments < loan.totalInstallments);
   const paidLoans = loans.filter((loan) => loan.paidInstallments >= loan.totalInstallments);
-  const totalMonthly = activeLoans.reduce((sum, loan) => sum + loan.monthlyPayment, 0);
-  const totalDebt = activeLoans.reduce((sum, loan) => sum + getRemainingAmount(loan), 0);
+  // Totales por moneda. Guaraníes se muestra siempre (como antes de los dólares);
+  // las demás monedas, solo si tienen préstamos activos.
+  const monthlyByCurrency = sumByCurrency(activeLoans, (loan) => loan.monthlyPayment);
+  const debtByCurrency = sumByCurrency(activeLoans, getRemainingAmount);
+  const extraCurrencies = CURRENCY_CODES.filter(
+    (currency) => currency !== DEFAULT_CURRENCY && currency in monthlyByCurrency,
+  );
+
+  // Monto de una tarjeta de préstamo. En guaraníes va sin unidad, como siempre;
+  // en otras monedas se agrega la unidad para no confundirlas.
+  const formatCardAmount = (amount, currency) => {
+    const text = showBalance ? formatAmount(amount, currency) : '••••';
+    return currency === DEFAULT_CURRENCY ? text : `${text} ${currencyUnit(currency)}`;
+  };
+
+  const formAccounts = accountsInCurrency(accounts, formData.currency);
 
   // Formulario compartido por los modales de alta y de edición.
   const renderForm = (onSubmit, isEditing) => (
@@ -165,6 +232,29 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
           className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
           required
         />
+      </div>
+      <div>
+        <label className="block text-sm text-[#888] mb-2">Moneda</label>
+        {isEditing ? (
+          // La moneda de un préstamo no cambia: sus cuotas ya pagadas están en esa moneda.
+          <div className="w-full bg-[#262626] rounded-xl px-4 py-3 text-[#888]">
+            {CURRENCIES[formData.currency].name} ({currencyUnit(formData.currency)})
+          </div>
+        ) : (
+          <div className="flex gap-2">
+            {CURRENCY_CODES.map((currency) => (
+              <button
+                key={currency}
+                type="button"
+                onClick={() => changeFormCurrency(currency)}
+                aria-pressed={formData.currency === currency}
+                className={`flex-1 py-3 rounded-xl flex items-center justify-center font-medium transition-all text-sm ${formData.currency === currency ? 'bg-[#8b5cf6] text-white' : 'bg-[#262626] text-[#666]'}`}
+              >
+                {CURRENCIES[currency].name}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div>
@@ -194,14 +284,16 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
         <div className="relative">
           <input
             type="text"
-            inputMode="numeric"
-            value={fmtInput(formData.monthlyPayment)}
+            inputMode={amountInputMode(formData.currency)}
+            value={formatAmountInput(formData.monthlyPayment, formData.currency)}
             onChange={(e) => updateField('monthlyPayment', e.target.value)}
-            placeholder="0"
+            placeholder={formData.currency === DEFAULT_CURRENCY ? '0' : '0,00'}
             className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
             required
           />
-          <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666]">Gs</span>
+          <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666]">
+            {currencyUnit(formData.currency)}
+          </span>
         </div>
       </div>
       <div className="grid grid-cols-2 gap-3">
@@ -224,9 +316,14 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
             value={formData.accountId}
             onChange={(e) => updateField('accountId', e.target.value)}
             className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none"
-            required
+            // Al editar sin cuentas en la moneda se conserva la cuenta guardada.
+            required={!isEditing || formAccounts.length > 0}
           >
-            {accounts.map((account) => (
+            {/* Sin cuentas en la moneda: la opción vacía impide crear (select requerido). */}
+            {formAccounts.length === 0 && (
+              <option value="">Sin cuentas en {currencyNameLower(formData.currency)}</option>
+            )}
+            {formAccounts.map((account) => (
               <option key={account.id} value={account.id}>
                 {account.name}
               </option>
@@ -252,12 +349,20 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
             {showBalance ? <Eye size={20} /> : <EyeOff size={20} />}
           </button>
         </div>
-        <p className="text-3xl font-bold text-white mb-2">
-          {showBalance ? fmt(totalMonthly) : '••••••••'}{' '}
-          <span className="text-lg font-normal text-white/50">Gs</span>
-        </p>
+        {[DEFAULT_CURRENCY, ...extraCurrencies].map((currency) => (
+          <p key={currency} className="text-3xl font-bold text-white mb-2">
+            {showBalance ? formatAmount(monthlyByCurrency[currency], currency) : '••••••••'}{' '}
+            <span className="text-lg font-normal text-white/50">{currencyUnit(currency)}</span>
+          </p>
+        ))}
         <p className="text-white/70 text-sm">
-          Deuda total: {showBalance ? fmt(totalDebt) : '••••'} Gs
+          Deuda total: {showBalance ? formatAmount(debtByCurrency[DEFAULT_CURRENCY]) : '••••'} Gs
+          {extraCurrencies.map((currency) => (
+            <span key={currency}>
+              {' · '}
+              {showBalance ? formatAmount(debtByCurrency[currency], currency) : '••••'} {currencyUnit(currency)}
+            </span>
+          ))}
         </p>
       </div>
 
@@ -269,6 +374,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
             const daysUntilDue = getDaysUntil(loan.dueDay);
             const isDueSoon = daysUntilDue <= DUE_SOON_DAYS;
             const isProcessing = processingId === loan.id;
+            const loanCurrency = currencyOf(loan);
 
             return (
               <div key={loan.id}>
@@ -320,13 +426,13 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
                     <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
                       <p className="text-white/60 text-xs mb-1">Cuota</p>
                       <p className="text-white font-semibold text-sm">
-                        {showBalance ? fmt(loan.monthlyPayment) : '••••'}
+                        {formatCardAmount(loan.monthlyPayment, loanCurrency)}
                       </p>
                     </div>
                     <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
                       <p className="text-white/60 text-xs mb-1">Restante</p>
                       <p className="text-white font-semibold text-sm">
-                        {showBalance ? fmt(getRemainingAmount(loan)) : '••••'}
+                        {formatCardAmount(getRemainingAmount(loan), loanCurrency)}
                       </p>
                     </div>
                     <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
@@ -454,33 +560,40 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
                 Cuota {payingLoan.paidInstallments + 1}/{payingLoan.totalInstallments}
               </p>
               <p className="text-white text-2xl font-bold mt-1">
-                {fmt(payingLoan.monthlyPayment)} <span className="text-[#666] text-base">Gs</span>
+                {formatAmount(payingLoan.monthlyPayment, paymentCurrency)}{' '}
+                <span className="text-[#666] text-base">{paymentUnit}</span>
               </p>
               <p className="text-[#f59e0b] text-sm mt-1">{payingLoan.name}</p>
             </div>
 
             <div>
               <label className="text-[#888] text-sm mb-2 block">Cuenta de pago</label>
-              <div className="relative">
-                <select
-                  value={paymentAccountId}
-                  onChange={(e) => {
-                    setPaymentAccountId(e.target.value);
-                    setPaymentSubaccountId('');
-                  }}
-                  className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white appearance-none cursor-pointer border-none outline-none"
-                >
-                  {accounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name} ({fmt(account.balance)} Gs)
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  size={18}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
-                />
-              </div>
+              {paymentAccounts.length === 0 ? (
+                <p className="bg-[#262626] rounded-xl px-4 py-3.5 text-[#888] text-sm">
+                  No tienes cuentas en {currencyNameLower(paymentCurrency)} para pagar esta cuota.
+                </p>
+              ) : (
+                <div className="relative">
+                  <select
+                    value={paymentAccountId}
+                    onChange={(e) => {
+                      setPaymentAccountId(e.target.value);
+                      setPaymentSubaccountId('');
+                    }}
+                    className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white appearance-none cursor-pointer border-none outline-none"
+                  >
+                    {paymentAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name} ({formatAmount(account.balance, paymentCurrency)} {paymentUnit})
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    size={18}
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
+                  />
+                </div>
+              )}
             </div>
 
             {paymentSubaccounts.length > 0 && (
@@ -495,7 +608,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
                     <option value="">General (sin subdivisión)</option>
                     {paymentSubaccounts.map((subaccount) => (
                       <option key={subaccount.id} value={subaccount.id}>
-                        {subaccount.name} ({fmt(subaccount.allocated)} Gs)
+                        {subaccount.name} ({formatAmount(subaccount.allocated, paymentCurrency)} {paymentUnit})
                       </option>
                     ))}
                   </select>
@@ -516,7 +629,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
               </button>
               <button
                 onClick={handlePayment}
-                disabled={processingId === payingLoan?.id}
+                disabled={processingId === payingLoan?.id || !paymentAccount}
                 className="flex-1 py-4 rounded-xl bg-[#f59e0b] text-white font-semibold disabled:opacity-50"
               >
                 {processingId === payingLoan?.id ? 'Procesando...' : 'Confirmar Pago'}

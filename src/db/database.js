@@ -2,15 +2,26 @@ import { openDB } from 'idb';
 import { getLocalDateTime } from '../utils/dateHelpers';
 import { APPLY, REVERT, accountIdsOf, applyTransaction, nextSubaccountId } from '../domain/ledger';
 import { DATA_STORES, SETTINGS_STORE, parseBackup } from '../domain/backup';
+import { DEFAULT_CURRENCY, currencyOf, isCurrency } from '../domain/money';
 import { DEFAULT_ACCOUNTS, DEFAULT_CATEGORIES } from './seedDefaults';
 
 export const DB_NAME = 'finanzas-db';
 export const DB_VERSION = 1;
+// 1.2.0 agrega `currency` a cuentas, movimientos y préstamos (montos en unidad mínima).
+export const EXPORT_VERSION = '1.2.0';
 
 const ALL_STORES = [...DATA_STORES, SETTINGS_STORE];
 const LEDGER_STORES = ['transactions', 'accounts'];
 const BUNDLED_BACKUP_URL = '/backup-data.json';
 const ACCOUNT_NOT_FOUND = 'Cuenta no encontrada';
+const DIFFERENT_CURRENCY = 'Las cuentas deben ser de la misma moneda';
+
+// Moneda pedida al crear una cuenta o préstamo: PYG si no se indica.
+const currencyOrDefault = (currency) => {
+  if (currency === undefined || currency === null || currency === '') return DEFAULT_CURRENCY;
+  if (!isCurrency(currency)) throw new Error(`Moneda no soportada: ${currency}`);
+  return currency;
+};
 
 // ---------------------------------------------------------------------------
 // Conexión y transacciones
@@ -180,7 +191,7 @@ export const exportData = async () => {
   const data = {
     ...Object.fromEntries(ALL_STORES.map((store, index) => [store, lists[index]])),
     exportDate: getLocalDateTime(),
-    version: '1.1.0',
+    version: EXPORT_VERSION,
   };
   return JSON.stringify(data, null, 2);
 };
@@ -194,9 +205,11 @@ export const getAccounts = async () => {
   return db.getAll('accounts');
 };
 
+// La moneda se elige al crear la cuenta (PYG por defecto) y no cambia después.
 export const addAccount = async (account) => {
+  const currency = currencyOrDefault(account.currency);
   const db = await getDB();
-  return db.add('accounts', { ...account, balance: account.balance || 0, createdAt: getLocalDateTime() });
+  return db.add('accounts', { ...account, currency, balance: account.balance || 0, createdAt: getLocalDateTime() });
 };
 
 // Lee, cambia y guarda una cuenta en la misma transacción, para no pisar un
@@ -212,8 +225,12 @@ const modifyAccount = (id, change) =>
     return result;
   });
 
+// Cambiar la moneda reinterpretaría saldos y movimientos, así que no se permite.
 export const updateAccount = (id, updates) =>
   modifyAccount(id, (account) => {
+    if (updates.currency !== undefined && updates.currency !== currencyOf(account)) {
+      throw new Error('No se puede cambiar la moneda de una cuenta');
+    }
     const updated = { ...account, ...updates };
     return { account: updated, result: updated };
   });
@@ -306,17 +323,31 @@ const requireAccounts = (accounts, transaction) => {
   if (!accountIdsOf(transaction).every((id) => accounts.has(id))) throw new Error(ACCOUNT_NOT_FOUND);
 };
 
+// Moneda de las cuentas (cargadas) que toca el movimiento. Si son de monedas
+// distintas, el movimiento no es válido: nunca se convierte entre monedas.
+const sharedCurrency = (accounts, transaction, fallback = DEFAULT_CURRENCY) => {
+  const currencies = new Set(
+    accountIdsOf(transaction)
+      .filter((id) => accounts.has(id))
+      .map((id) => currencyOf(accounts.get(id))),
+  );
+  if (currencies.size > 1) throw new Error(DIFFERENT_CURRENCY);
+  return currencies.size === 1 ? [...currencies][0] : fallback;
+};
+
 const saveAccounts = async (tx, accounts) => {
   const store = tx.objectStore('accounts');
   for (const account of accounts.values()) await store.put(account);
 };
 
 // Guarda un ingreso o gasto y aplica el monto a la cuenta y a la subcuenta.
+// La moneda del movimiento es siempre la de su cuenta.
 export const addTransaction = (transaction) =>
   runInTransaction(LEDGER_STORES, async (tx) => {
     const accounts = await loadAccounts(tx, [transaction]);
     requireAccounts(accounts, transaction);
-    const id = await tx.objectStore('transactions').add({ ...transaction, createdAt: getLocalDateTime() });
+    const currency = sharedCurrency(accounts, transaction);
+    const id = await tx.objectStore('transactions').add({ ...transaction, currency, createdAt: getLocalDateTime() });
     await saveAccounts(tx, applyTransaction(accounts, transaction, APPLY));
     return id;
   });
@@ -352,17 +383,20 @@ export const deleteTransaction = (id) =>
 
 // Revierte la versión guardada, aplica la editada ({ ...guardada, ...updates })
 // y guarda el movimiento, todo junto. Si la edición lo pasa a otra cuenta, esa
-// cuenta tiene que existir; la cuenta original puede estar borrada (historial).
+// cuenta tiene que existir y ser de la misma moneda; la cuenta original puede
+// estar borrada (historial).
 export const updateTransaction = (id, updates) =>
   runInTransaction(LEDGER_STORES, async (tx) => {
     const transactions = tx.objectStore('transactions');
     const previous = await transactions.get(id);
     if (!previous) return null;
-    const updated = { ...previous, ...updates, id: previous.id };
+    const currency = currencyOf(previous);
+    const updated = { ...previous, ...updates, id: previous.id, currency };
     const accounts = await loadAccounts(tx, [previous, updated]);
     const previousIds = accountIdsOf(previous);
     const newIds = accountIdsOf(updated).filter((accountId) => !previousIds.includes(accountId));
     if (!newIds.every((accountId) => accounts.has(accountId))) throw new Error(ACCOUNT_NOT_FOUND);
+    if (sharedCurrency(accounts, updated, currency) !== currency) throw new Error(DIFFERENT_CURRENCY);
     const reverted = applyTransaction(accounts, previous, REVERT);
     await saveAccounts(tx, applyTransaction(reverted, updated, APPLY));
     await transactions.put(updated);
@@ -378,10 +412,12 @@ export const addTransfer = (transfer) =>
     const toAccount = await store.get(transfer.toAccountId);
     if (!fromAccount || !toAccount) throw new Error(ACCOUNT_NOT_FOUND);
     if (transfer.fromAccountId === transfer.toAccountId) throw new Error('Las cuentas deben ser diferentes');
+    if (currencyOf(fromAccount) !== currencyOf(toAccount)) throw new Error(DIFFERENT_CURRENCY);
 
     const record = {
       type: 'transfer',
       amount: transfer.amount,
+      currency: currencyOf(fromAccount),
       description: transfer.description || `Transferencia a ${toAccount.name}`,
       fromAccountId: transfer.fromAccountId,
       toAccountId: transfer.toAccountId,
@@ -408,9 +444,11 @@ export const getLoans = async () => {
   return db.getAll('loans');
 };
 
+// El préstamo tiene moneda (PYG por defecto); sus cuotas se pagan en esa moneda.
 export const addLoan = async (loan) => {
+  const currency = currencyOrDefault(loan.currency);
   const db = await getDB();
-  return db.add('loans', { ...loan, createdAt: getLocalDateTime() });
+  return db.add('loans', { ...loan, currency, createdAt: getLocalDateTime() });
 };
 
 // Reemplaza solo los campos editables del préstamo (los que falten quedan en undefined).
@@ -442,9 +480,11 @@ export const payLoanInstallment = (loanId, { accountId, subaccountId = null, dat
     if (!loan) throw new Error('Préstamo no encontrado');
     if (loan.paidInstallments >= loan.totalInstallments) throw new Error('El préstamo ya está pagado');
 
+    const currency = currencyOf(loan);
     const payment = {
       type: 'expense',
       amount: loan.monthlyPayment,
+      currency,
       description: `Cuota ${loan.paidInstallments + 1}/${loan.totalInstallments} - ${loan.name}`,
       accountId,
       subaccountId,
@@ -453,6 +493,9 @@ export const payLoanInstallment = (loanId, { accountId, subaccountId = null, dat
     };
     const accounts = await loadAccounts(tx, [payment]);
     requireAccounts(accounts, payment);
+    if (sharedCurrency(accounts, payment) !== currency) {
+      throw new Error('La cuenta debe ser de la misma moneda que el préstamo');
+    }
     const id = await tx.objectStore('transactions').add({ ...payment, createdAt: getLocalDateTime() });
     await saveAccounts(tx, applyTransaction(accounts, payment, APPLY));
     await loans.put({ ...loan, paidInstallments: loan.paidInstallments + 1 });
@@ -468,16 +511,37 @@ export const deleteLoan = async (id) => {
 // Estadísticas
 // ---------------------------------------------------------------------------
 
-// Totales de ingresos y gastos del mes (`month` de 1 a 12).
+const emptyTotals = () => ({ income: 0, expenses: 0 });
+
+const addToTotals = (totals, transaction) => {
+  const amount = Number(transaction.amount) || 0;
+  if (transaction.type === 'income') return { ...totals, income: totals.income + amount };
+  if (transaction.type === 'expense') return { ...totals, expenses: totals.expenses + amount };
+  return totals;
+};
+
+// Totales de ingresos y gastos del mes (`month` de 1 a 12), separados por
+// moneda. PYG siempre aparece; otra moneda solo si tuvo ingresos o gastos.
 export const getMonthlyStats = async (year, month) => {
   const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
   const endDate = `${year}-${String(month).padStart(2, '0')}-31`;
   const transactions = await getTransactions({ startDate, endDate });
-  const totalOf = (type) =>
-    transactions.filter((tx) => tx.type === type).reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
-  const income = totalOf('income');
-  const expenses = totalOf('expense');
-  return { income, expenses, balance: income - expenses, transactionCount: transactions.length };
+  const totals = transactions
+    .filter((tx) => tx.type === 'income' || tx.type === 'expense')
+    .reduce(
+      (acc, tx) => {
+        const currency = currencyOf(tx);
+        return { ...acc, [currency]: addToTotals(acc[currency] ?? emptyTotals(), tx) };
+      },
+      { [DEFAULT_CURRENCY]: emptyTotals() },
+    );
+  const byCurrency = Object.fromEntries(
+    Object.entries(totals).map(([currency, { income, expenses }]) => [
+      currency,
+      { income, expenses, balance: income - expenses },
+    ]),
+  );
+  return { transactionCount: transactions.length, byCurrency };
 };
 
 // ---------------------------------------------------------------------------

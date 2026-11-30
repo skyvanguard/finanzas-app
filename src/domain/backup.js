@@ -1,8 +1,12 @@
 // Validación de backups en la entrada: se revisa la forma completa antes de
 // tocar la base de datos, para que un archivo roto nunca borre datos.
 
+import { isCurrency } from './money';
+
 export const DATA_STORES = ['accounts', 'categories', 'transactions', 'loans', 'incomes'];
 export const SETTINGS_STORE = 'settings';
+// Registros que pueden traer `currency`; si la traen, tiene que ser conocida.
+const STORES_WITH_CURRENCY = ['accounts', 'transactions', 'loans'];
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -31,6 +35,10 @@ export const parseBackup = (data) => {
   }
 
   const backup = Object.fromEntries(DATA_STORES.map((store) => [store, recordsOf(data, store)]));
+  for (const store of STORES_WITH_CURRENCY) {
+    const unknown = backup[store].find((record) => record.currency !== undefined && !isCurrency(record.currency));
+    if (unknown) throw new Error(`El backup no es válido: moneda desconocida "${unknown.currency}" en "${store}"`);
+  }
   const settings = recordsOf(data, SETTINGS_STORE);
   if (!settings.every((setting) => typeof setting.key === 'string')) {
     throw new Error('El backup no es válido: hay ajustes sin "key"');

@@ -11,9 +11,21 @@ import {
   Wallet,
 } from 'lucide-react';
 import { getMonthlyStats } from '../db/database';
-import { getAccountName, getCategoryName, getTotalBalance } from '../utils/dataHelpers';
+import { getAccountName, getCategoryName } from '../utils/dataHelpers';
 import { formatDate, getCurrentMonthName, getDaysUntil } from '../utils/dateHelpers';
-import { fmt } from '../utils/formatting';
+import {
+  CURRENCY_CODES,
+  DEFAULT_CURRENCY,
+  currencyOf,
+  currencyUnit,
+  formatAmount,
+  formatListAmount,
+  totalsByCurrency,
+} from '../domain/money';
+
+// Totales del mes mientras se cargan: guaraníes en cero.
+const EMPTY_TOTALS = { income: 0, expenses: 0, balance: 0 };
+const INITIAL_STATS = { byCurrency: { [DEFAULT_CURRENCY]: EMPTY_TOTALS } };
 
 // Pantalla de inicio: balance total, resumen del mes, préstamos activos,
 // cuentas y movimientos del mes en curso.
@@ -28,9 +40,18 @@ export default function Dashboard({
   showBalance,
   toggleBalance,
 }) {
-  const [stats, setStats] = useState({ income: 0, expenses: 0 });
-  const totalBalance = useMemo(() => getTotalBalance(accounts), [accounts]);
+  const [stats, setStats] = useState(INITIAL_STATS);
+  // Un total por moneda; los guaraníes siempre aparecen, el resto solo si hay cuentas.
+  const totals = useMemo(() => totalsByCurrency(accounts), [accounts]);
+  const totalCurrencies = CURRENCY_CODES.filter((code) => totals[code] !== undefined);
   const monthName = useMemo(() => getCurrentMonthName(), []);
+
+  // Resumen del mes: guaraníes en la primera línea, como siempre; debajo, las
+  // demás monedas que tuvieron ingresos o gastos este mes.
+  const mainStats = stats.byCurrency?.[DEFAULT_CURRENCY] ?? EMPTY_TOTALS;
+  const otherStats = CURRENCY_CODES.filter(
+    (code) => code !== DEFAULT_CURRENCY && stats.byCurrency?.[code],
+  ).map((code) => ({ currency: code, totals: stats.byCurrency[code] }));
 
   // Movimientos cuya fecha cae en el mes actual (prefijo YYYY-MM).
   const currentMonthTransactions = useMemo(() => {
@@ -84,16 +105,18 @@ export default function Dashboard({
             {showBalance ? <Eye size={20} /> : <EyeOff size={20} />}
           </button>
         </div>
-        <div className="flex items-baseline gap-2">
-          {showBalance ? (
-            <>
-              <span className="text-white text-3xl font-bold tracking-tight">{fmt(totalBalance)}</span>
-              <span className="text-white/50 text-base">Gs</span>
-            </>
-          ) : (
-            <span className="text-white text-3xl font-bold">••••••••</span>
-          )}
-        </div>
+        {totalCurrencies.map((code) => (
+          <div key={code} className="flex items-baseline gap-2">
+            {showBalance ? (
+              <>
+                <span className="text-white text-3xl font-bold tracking-tight">{formatAmount(totals[code], code)}</span>
+                <span className="text-white/50 text-base">{currencyUnit(code)}</span>
+              </>
+            ) : (
+              <span className="text-white text-3xl font-bold">••••••••</span>
+            )}
+          </div>
+        ))}
       </div>
 
       <div className="bg-[#1a1a1a] rounded-2xl p-4">
@@ -104,7 +127,14 @@ export default function Dashboard({
               <div className="w-2 h-2 rounded-full bg-[#00d09c] shrink-0" />
               <span className="text-[#888] text-xs">Ingresos</span>
             </div>
-            <p className="text-[#00d09c] font-bold text-base truncate">{showBalance ? fmt(stats.income) : '••••'}</p>
+            <p className="text-[#00d09c] font-bold text-base truncate">
+              {showBalance ? formatAmount(mainStats.income, DEFAULT_CURRENCY) : '••••'}
+            </p>
+            {otherStats.map(({ currency, totals: monthTotals }) => (
+              <p key={currency} className="text-[#00d09c] font-bold text-sm truncate">
+                {showBalance ? formatListAmount(monthTotals.income, currency) : '••••'}
+              </p>
+            ))}
           </div>
           <div className="w-px bg-[#2a2a2a] shrink-0" />
           <div className="flex-1 min-w-0">
@@ -112,7 +142,14 @@ export default function Dashboard({
               <div className="w-2 h-2 rounded-full bg-[#ff6b6b] shrink-0" />
               <span className="text-[#888] text-xs">Gastos</span>
             </div>
-            <p className="text-[#ff6b6b] font-bold text-base truncate">{showBalance ? fmt(stats.expenses) : '••••'}</p>
+            <p className="text-[#ff6b6b] font-bold text-base truncate">
+              {showBalance ? formatAmount(mainStats.expenses, DEFAULT_CURRENCY) : '••••'}
+            </p>
+            {otherStats.map(({ currency, totals: monthTotals }) => (
+              <p key={currency} className="text-[#ff6b6b] font-bold text-sm truncate">
+                {showBalance ? formatListAmount(monthTotals.expenses, currency) : '••••'}
+              </p>
+            ))}
           </div>
           <div className="w-px bg-[#2a2a2a] shrink-0" />
           <div className="flex-1 min-w-0">
@@ -120,11 +157,17 @@ export default function Dashboard({
               <div className="w-2 h-2 rounded-full bg-[#8b5cf6] shrink-0" />
               <span className="text-[#888] text-xs">Balance</span>
             </div>
-            <p
-              className={`font-bold text-base truncate ${stats.income - stats.expenses >= 0 ? 'text-white' : 'text-[#ff6b6b]'}`}
-            >
-              {showBalance ? fmt(stats.income - stats.expenses) : '••••'}
+            <p className={`font-bold text-base truncate ${mainStats.balance >= 0 ? 'text-white' : 'text-[#ff6b6b]'}`}>
+              {showBalance ? formatAmount(mainStats.balance, DEFAULT_CURRENCY) : '••••'}
             </p>
+            {otherStats.map(({ currency, totals: monthTotals }) => (
+              <p
+                key={currency}
+                className={`font-bold text-sm truncate ${monthTotals.balance >= 0 ? 'text-white' : 'text-[#ff6b6b]'}`}
+              >
+                {showBalance ? formatListAmount(monthTotals.balance, currency) : '••••'}
+              </p>
+            ))}
           </div>
         </div>
       </div>
@@ -154,7 +197,7 @@ export default function Dashboard({
                       </div>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-white font-semibold text-sm">{showBalance ? fmt(loan.monthlyPayment) : '••••'}</p>
+                      <p className="text-white font-semibold text-sm">{showBalance ? formatListAmount(loan.monthlyPayment, currencyOf(loan)) : '••••'}</p>
                       <p className={`text-xs ${isUrgent ? 'text-[#ff6b6b]' : 'text-white/50'}`}>
                         {daysUntil === 0 ? '¡Hoy!' : `${daysUntil}d`}
                       </p>
@@ -194,7 +237,7 @@ export default function Dashboard({
                     <p className="text-white/50 text-xs">{typeLabel}</p>
                   </div>
                   <p className={`text-sm font-semibold shrink-0 ${account.balance >= 0 ? 'text-white' : 'text-[#ff6b6b]'}`}>
-                    {showBalance ? fmt(account.balance) : '••••'}
+                    {showBalance ? formatListAmount(account.balance, currencyOf(account)) : '••••'}
                   </p>
                 </div>
               );
@@ -247,7 +290,7 @@ export default function Dashboard({
                   </div>
                   <p className={`font-semibold shrink-0 text-sm ${amountColor}`}>
                     {showBalance
-                      ? `${transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '-' : ''}${fmt(transaction.amount)}`
+                      ? `${transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '-' : ''}${formatListAmount(transaction.amount, currencyOf(transaction))}`
                       : '••••'}
                   </p>
                 </div>

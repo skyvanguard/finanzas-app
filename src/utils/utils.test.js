@@ -1,22 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { fmt, fmtInput, parseAmount } from './formatting';
-import { getAccountName, getCategoryName, getTotalBalance, groupByDate } from './dataHelpers';
+import { getAccountName, getCategoryName, groupByDate } from './dataHelpers';
 import { formatDate, getDaysUntil, getLocalDate, getLocalDateTime } from './dateHelpers';
-
-describe('formato de guaraníes', () => {
-  it('muestra miles con punto y sin decimales', () => {
-    expect(fmt(1500000)).toBe('1.500.000');
-    expect(fmt(undefined)).toBe('0');
-  });
-
-  it('el input deja solo dígitos y vuelve a número entero', () => {
-    expect(fmtInput('1500000')).toBe('1.500.000');
-    expect(fmtInput('abc')).toBe('');
-    expect(fmtInput('')).toBe('');
-    expect(parseAmount('1.500.000')).toBe(1500000);
-    expect(parseAmount('')).toBe(0);
-  });
-});
 
 describe('búsquedas sobre las listas', () => {
   const accounts = [{ id: 1, name: 'Banco', balance: 100 }, { id: 2, name: 'Efectivo' }];
@@ -26,11 +10,6 @@ describe('búsquedas sobre las listas', () => {
     expect(getAccountName(accounts, 99)).toBe('');
     expect(getCategoryName([{ id: 3, name: 'Comida' }], 3)).toBe('Comida');
     expect(getCategoryName(undefined, 3)).toBe('');
-  });
-
-  it('suma saldos tratando los vacíos como cero', () => {
-    expect(getTotalBalance(accounts)).toBe(100);
-    expect(getTotalBalance(undefined)).toBe(0);
   });
 
   it('agrupa movimientos por fecha', () => {

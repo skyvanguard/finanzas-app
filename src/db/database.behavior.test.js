@@ -100,7 +100,10 @@ describe('listado de movimientos', () => {
     await db.addTransaction({ type: 'expense', amount: '30', accountId: bank, date: '2026-11-04' });
     await db.addTransaction({ type: 'expense', amount: 999, accountId: bank, date: '2026-10-30' });
 
-    expect(await db.getMonthlyStats(2026, 11)).toEqual({ income: 150, expenses: 30, balance: 120, transactionCount: 3 });
+    expect(await db.getMonthlyStats(2026, 11)).toEqual({
+      transactionCount: 3,
+      byCurrency: { PYG: { income: 150, expenses: 30, balance: 120 } },
+    });
   });
 });
 
@@ -167,7 +170,7 @@ describe('exportar e importar', () => {
 
     expect(await other.getAccounts()).toEqual(exported.accounts);
     expect(await other.getTransactions()).toEqual(exported.transactions);
-    expect(exported.version).toBe('1.1.0');
+    expect(exported.version).toBe('1.2.0');
   });
 });
 

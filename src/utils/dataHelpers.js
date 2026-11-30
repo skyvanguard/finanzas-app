@@ -8,10 +8,6 @@ export const getAccountName = (accounts, id) => getAccountById(accounts, id)?.na
 
 export const getCategoryName = (categories, id) => getCategoryById(categories, id)?.name || '';
 
-// Suma de los saldos de todas las cuentas.
-export const getTotalBalance = (accounts) =>
-  accounts?.reduce((total, account) => total + (account.balance || 0), 0) || 0;
-
 // Agrupa transacciones por su campo `date`: { 'YYYY-MM-DD': [tx, ...] }.
 export const groupByDate = (transactions) =>
   transactions?.reduce((groups, transaction) => {

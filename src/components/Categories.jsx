@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { Eye, EyeOff, PenLine, Plus, Tag, Trash2, TrendingDown, TrendingUp } from 'lucide-react';
 import { addCategory, deleteCategory, updateCategory } from '../db/database';
-import { fmt, fmtInput, parseAmount } from '../utils/formatting';
+import { currencyUnit, formatAmount, formatAmountInput, parseAmountInput } from '../domain/money';
 import { COLORS } from '../constants/colors';
 import { FormModal } from './FormModal';
+
+// El monto por defecto de una categoría siempre está en guaraníes.
+const CATEGORY_CURRENCY = 'PYG';
 
 // Vista de categorías: pestañas Gastos/Ingresos, lista y modal de alta/edición.
 export default function Categories({ categories, onRefresh, showBalance, toggleBalance }) {
@@ -48,7 +51,7 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
       type: formData.type,
       color: formData.color,
       isFixed: formData.isFixed,
-      defaultAmount: parseAmount(formData.defaultAmount) || null,
+      defaultAmount: parseAmountInput(formData.defaultAmount, CATEGORY_CURRENCY) || null,
     };
 
     if (editingCategory) {
@@ -120,7 +123,7 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
                   <p className="text-[#666] text-xs">
                     {category.isFixed ? 'Fijo' : ''}{' '}
                     {category.defaultAmount
-                      ? `• ${showBalance ? fmt(category.defaultAmount) + ' Gs' : '••••'}`
+                      ? `• ${showBalance ? `${formatAmount(category.defaultAmount, CATEGORY_CURRENCY)} ${currencyUnit(CATEGORY_CURRENCY)}` : '••••'}`
                       : ''}
                   </p>
                 )}
@@ -207,12 +210,14 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
                 <input
                   type="text"
                   inputMode="numeric"
-                  value={fmtInput(formData.defaultAmount)}
+                  value={formatAmountInput(formData.defaultAmount, CATEGORY_CURRENCY)}
                   onChange={(e) => setFormData({ ...formData, defaultAmount: e.target.value })}
                   placeholder="0"
                   className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
                 />
-                <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666]">Gs</span>
+                <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666]">
+                  {currencyUnit(CATEGORY_CURRENCY)}
+                </span>
               </div>
               <p className="text-[#555] text-xs mt-1">Se autocompleta al seleccionar esta categoría</p>
             </div>

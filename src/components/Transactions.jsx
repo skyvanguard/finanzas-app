@@ -12,8 +12,18 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { deleteTransaction, getTransactions, updateTransaction } from '../db/database';
+import {
+  DEFAULT_CURRENCY,
+  amountInputMode,
+  amountToInput,
+  currencyOf,
+  currencyUnit,
+  formatAmount,
+  formatAmountInput,
+  formatListAmount,
+  parseAmountInput,
+} from '../domain/money';
 import { getAccountName, getCategoryById, groupByDate } from '../utils/dataHelpers';
-import { fmt, fmtInput, parseAmount } from '../utils/formatting';
 import { FormModal } from './FormModal';
 
 // Movimientos del mes de `date`, del más reciente al más antiguo.
@@ -22,6 +32,32 @@ const fetchMonthTransactions = (date) => {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   return getTransactions({ startDate: `${year}-${month}-01`, endDate: `${year}-${month}-31` });
 };
+
+// Qué total suma cada tipo de movimiento; los demás tipos no se suman.
+const TOTAL_KEY_BY_TYPE = { income: 'income', expense: 'expense', transfer: 'transfers' };
+const EMPTY_TOTALS = { income: 0, expense: 0, transfers: 0 };
+
+// Columnas del resumen del mes.
+const SUMMARY_COLUMNS = [
+  { key: 'income', label: 'Ingresos', className: 'text-[#00d09c] font-bold text-xs' },
+  { key: 'expense', label: 'Gastos', className: 'text-[#ff6b6b] font-bold text-xs' },
+  { key: 'transfers', label: 'Transf.', className: 'text-[#8b5cf6] font-bold text-xs' },
+];
+
+// Totales del mes por moneda: { PYG: { income, expense, transfers }, USD: {...} }.
+// Nunca se suman montos de monedas distintas. Los guaraníes siempre están; otra
+// moneda, solo si el mes tiene movimientos sumables en ella.
+const monthTotalsByCurrency = (transactions) =>
+  transactions.reduce(
+    (totals, transaction) => {
+      if (!Object.hasOwn(TOTAL_KEY_BY_TYPE, transaction.type)) return totals;
+      const key = TOTAL_KEY_BY_TYPE[transaction.type];
+      const currency = currencyOf(transaction);
+      const current = totals[currency] || EMPTY_TOTALS;
+      return { ...totals, [currency]: { ...current, [key]: current[key] + (Number(transaction.amount) || 0) } };
+    },
+    { [DEFAULT_CURRENCY]: EMPTY_TOTALS },
+  );
 
 // Lista de movimientos de un mes, agrupados por día, con filtro por tipo,
 // navegación entre meses, edición y borrado.
@@ -71,19 +107,10 @@ export default function Transactions({ accounts, categories, transactions: appTr
     setCurrentDate(newDate);
   };
 
-  // Totales del mes completo (no dependen del filtro activo).
-  const totals = useMemo(() => {
-    const income = transactions
-      .filter((transaction) => transaction.type === 'income')
-      .reduce((sum, transaction) => sum + transaction.amount, 0);
-    const expense = transactions
-      .filter((transaction) => transaction.type === 'expense')
-      .reduce((sum, transaction) => sum + transaction.amount, 0);
-    const transfers = transactions
-      .filter((transaction) => transaction.type === 'transfer')
-      .reduce((sum, transaction) => sum + transaction.amount, 0);
-    return { income, expense, transfers };
-  }, [transactions]);
+  // Totales del mes completo por moneda (no dependen del filtro activo). Con el saldo
+  // oculto se muestra una sola línea, para no revelar qué monedas tiene el mes.
+  const currencyTotals = useMemo(() => Object.entries(monthTotalsByCurrency(transactions)), [transactions]);
+  const visibleTotals = showBalance ? currencyTotals : currencyTotals.slice(0, 1);
 
   // Encabezado de cada grupo: "Hoy", "Ayer" o el día de la semana con fecha.
   const formatDateHeader = (dateString) => {
@@ -175,18 +202,16 @@ export default function Transactions({ accounts, categories, transactions: appTr
 
       <div className="bg-[#1a1a1a] rounded-xl divide-y divide-[#262626]">
         <div className="flex gap-1.5 p-2">
-          <div className="flex-1 p-2 text-center">
-            <p className="text-[#00d09c] font-bold text-xs">{showBalance ? fmt(totals.income) : '••••'}</p>
-            <p className="text-white/60 text-[10px]">Ingresos</p>
-          </div>
-          <div className="flex-1 p-2 text-center">
-            <p className="text-[#ff6b6b] font-bold text-xs">{showBalance ? fmt(totals.expense) : '••••'}</p>
-            <p className="text-white/60 text-[10px]">Gastos</p>
-          </div>
-          <div className="flex-1 p-2 text-center">
-            <p className="text-[#8b5cf6] font-bold text-xs">{showBalance ? fmt(totals.transfers) : '••••'}</p>
-            <p className="text-white/60 text-[10px]">Transf.</p>
-          </div>
+          {SUMMARY_COLUMNS.map((column) => (
+            <div key={column.key} className="flex-1 p-2 text-center">
+              {visibleTotals.map(([currency, totals]) => (
+                <p key={currency} className={column.className}>
+                  {showBalance ? formatListAmount(totals[column.key], currency) : '••••'}
+                </p>
+              ))}
+              <p className="text-white/60 text-[10px]">{column.label}</p>
+            </div>
+          ))}
         </div>
         <div className="flex gap-1 p-1">
           {[
@@ -258,7 +283,7 @@ export default function Transactions({ accounts, categories, transactions: appTr
                         <div className="flex flex-col items-end shrink-0">
                           <p className={`font-semibold text-sm ${getTypeColor(transaction.type)}`}>
                             {showBalance
-                              ? `${transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '-' : ''}${fmt(transaction.amount)}`
+                              ? `${transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '-' : ''}${formatListAmount(transaction.amount, currencyOf(transaction))}`
                               : '••••'}
                           </p>
                           <div className="flex items-center gap-0.5 mt-0.5">
@@ -300,13 +325,22 @@ export default function Transactions({ accounts, categories, transactions: appTr
 }
 
 // Modal "Editar movimiento": arma el objeto de cambios y lo entrega a `onSave`.
+// La moneda del movimiento no cambia: el monto se escribe en esa moneda y solo se
+// ofrecen cuentas de esa moneda (nunca se convierte entre monedas).
 function EditTransactionModal({ transaction, accounts, categories, onClose, onSave }) {
+  const currency = currencyOf(transaction);
+  const currencyAccounts = useMemo(
+    () => accounts.filter((account) => currencyOf(account) === currency),
+    [accounts, currency],
+  );
   const [type, setType] = useState(transaction.type);
-  const [amount, setAmount] = useState(String(transaction.amount));
+  const [amount, setAmount] = useState(amountToInput(transaction.amount, currency));
+  // Un monto de 0 ("0", "0,00") no se guarda.
+  const hasAmount = parseAmountInput(amount, currency) > 0;
   const [description, setDescription] = useState(transaction.description || '');
-  const [accountId, setAccountId] = useState(transaction.accountId || accounts[0]?.id);
-  const [fromAccountId, setFromAccountId] = useState(transaction.fromAccountId || accounts[0]?.id);
-  const [toAccountId, setToAccountId] = useState(transaction.toAccountId || accounts[1]?.id || accounts[0]?.id);
+  const [accountId, setAccountId] = useState(transaction.accountId || currencyAccounts[0]?.id);
+  const [fromAccountId, setFromAccountId] = useState(transaction.fromAccountId || currencyAccounts[0]?.id);
+  const [toAccountId, setToAccountId] = useState(transaction.toAccountId || currencyAccounts[1]?.id || currencyAccounts[0]?.id);
   const [categoryId, setCategoryId] = useState(transaction.categoryId || '');
   const [subaccountId, setSubaccountId] = useState(transaction.subaccountId || '');
   const [date, setDate] = useState(transaction.date);
@@ -315,8 +349,8 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
   const filteredCategories = categories.filter((category) => category.type === type);
   const isTransfer = type === 'transfer';
   const selectedAccount = useMemo(
-    () => accounts.find((account) => account.id === Number(accountId)),
-    [accounts, accountId],
+    () => currencyAccounts.find((account) => account.id === Number(accountId)),
+    [currencyAccounts, accountId],
   );
   const subaccounts = selectedAccount?.subaccounts || [];
 
@@ -328,13 +362,13 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!amount) return;
+    if (!hasAmount) return;
 
     setSaving(true);
     try {
       const updates = {
         type,
-        amount: parseAmount(amount),
+        amount: parseAmountInput(amount, currency),
         description,
         date,
         categoryId: isTransfer ? null : categoryId ? parseInt(categoryId) : null,
@@ -402,13 +436,13 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
           <div className="relative">
             <input
               type="text"
-              inputMode="numeric"
-              value={fmtInput(amount)}
-              onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
+              inputMode={amountInputMode(currency)}
+              value={formatAmountInput(amount, currency)}
+              onChange={(e) => setAmount(formatAmountInput(e.target.value, currency))}
               className="w-full bg-[#262626] rounded-xl px-4 py-3 text-xl font-bold text-center text-white"
               required
             />
-            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666]">Gs</span>
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666]">{currencyUnit(currency)}</span>
           </div>
         </div>
 
@@ -421,7 +455,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
                 onChange={(e) => setFromAccountId(e.target.value)}
                 className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
               >
-                {accounts.map((account) => (
+                {currencyAccounts.map((account) => (
                   <option key={account.id} value={account.id}>
                     {account.name}
                   </option>
@@ -435,7 +469,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
                 onChange={(e) => setToAccountId(e.target.value)}
                 className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
               >
-                {accounts
+                {currencyAccounts
                   .filter((account) => account.id !== parseInt(fromAccountId))
                   .map((account) => (
                     <option key={account.id} value={account.id}>
@@ -454,7 +488,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
                 onChange={(e) => handleAccountChange(e.target.value)}
                 className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
               >
-                {accounts.map((account) => (
+                {currencyAccounts.map((account) => (
                   <option key={account.id} value={account.id}>
                     {account.name}
                   </option>
@@ -472,7 +506,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
                   <option value="">General (sin subdivisión)</option>
                   {subaccounts.map((sub) => (
                     <option key={sub.id} value={sub.id}>
-                      {sub.name} ({fmt(sub.allocated)} Gs)
+                      {sub.name} ({formatAmount(sub.allocated, currency)} {currencyUnit(currency)})
                     </option>
                   ))}
                 </select>
@@ -525,7 +559,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
           </button>
           <button
             type="submit"
-            disabled={saving || !amount}
+            disabled={saving || !hasAmount}
             className={`flex-1 py-4 rounded-xl font-semibold text-white disabled:opacity-50 ${type === 'expense' ? 'bg-[#ff6b6b]' : type === 'income' ? 'bg-[#00d09c]' : 'bg-[#8b5cf6]'}`}
           >
             {saving ? 'Guardando...' : 'Guardar'}

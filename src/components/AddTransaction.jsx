@@ -1,12 +1,32 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, ChevronDown, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { addTransaction, addTransfer } from '../db/database';
+import {
+  CURRENCIES,
+  DEFAULT_CURRENCY,
+  amountInputMode,
+  currencyOf,
+  currencyUnit,
+  formatAmount,
+  formatAmountInput,
+  formatMoney,
+  parseAmountInput,
+} from '../domain/money';
 import { getLocalDate } from '../utils/dateHelpers';
-import { fmt, fmtInput, parseAmount } from '../utils/formatting';
 import { FormModal } from './FormModal';
+
+// Cuentas que pueden recibir una transferencia desde `sourceId`: todas menos la
+// de origen y solo las de su misma moneda (nunca se convierte entre monedas).
+const destinationsFor = (accounts, sourceId) => {
+  const source = accounts.find((account) => account.id === Number(sourceId));
+  return accounts.filter(
+    (account) => account.id !== Number(sourceId) && currencyOf(account) === currencyOf(source),
+  );
+};
 
 // Modal para cargar un gasto, un ingreso o una transferencia entre cuentas
 // (opcionalmente entre subdivisiones), con selector de categoría a pantalla completa.
+// El monto se escribe en la moneda de la cuenta elegida (la de origen, en transferencias).
 export default function AddTransaction({ accounts, categories, onClose, onSave }) {
   const [type, setType] = useState('expense');
   const [amount, setAmount] = useState('');
@@ -31,6 +51,9 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
     [accounts, accountId],
   );
   const sourceSubaccounts = sourceAccount?.subaccounts || [];
+  const currency = currencyOf(sourceAccount);
+  // Un monto de 0 ("0", "0,00") no se guarda.
+  const hasAmount = parseAmountInput(amount, currency) > 0;
 
   const destinationAccount = useMemo(
     () => accounts.find((account) => account.id === Number(toAccountId)),
@@ -38,11 +61,14 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
   );
   const toSubaccounts = destinationAccount?.subaccounts || [];
 
-  // Cuentas posibles como destino: todas menos la de origen.
-  const destinationAccounts = useMemo(
-    () => accounts.filter((account) => account.id !== Number(accountId)),
-    [accounts, accountId],
-  );
+  // Cuentas posibles como destino: todas menos la de origen, de la misma moneda.
+  const destinationAccounts = useMemo(() => destinationsFor(accounts, accountId), [accounts, accountId]);
+
+  // Hay otras cuentas, pero ninguna en la moneda del origen: no se puede transferir.
+  const hasNoCompatibleDestination =
+    isTransfer &&
+    destinationAccounts.length === 0 &&
+    accounts.some((account) => account.id !== Number(accountId));
 
   // Preselecciona la primera cuenta de destino si todavía no hay ninguna elegida.
   useEffect(() => {
@@ -53,7 +79,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!amount || !accountId) return;
+    if (!hasAmount || !accountId || hasNoCompatibleDestination) return;
 
     if (isTransfer && Number(accountId) === Number(toAccountId)) {
       alert('Las cuentas deben ser diferentes');
@@ -64,7 +90,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
     try {
       if (isTransfer) {
         await addTransfer({
-          amount: parseAmount(amount),
+          amount: parseAmountInput(amount, currency),
           description,
           fromAccountId: Number(accountId),
           toAccountId: Number(toAccountId),
@@ -75,7 +101,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
       } else {
         await addTransaction({
           type,
-          amount: parseAmount(amount),
+          amount: parseAmountInput(amount, currency),
           description,
           accountId: Number(accountId),
           categoryId: categoryId ? Number(categoryId) : null,
@@ -92,16 +118,19 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
     }
   };
 
-  // Guarda solo los dígitos; el input los muestra con separadores de miles.
+  // Guarda el texto ya formateado en la moneda de la cuenta: separador de miles
+  // y, en dólares, coma decimal con hasta dos dígitos.
   const handleAmountChange = (e) => {
-    const digits = e.target.value.replace(/\D/g, '');
-    setAmount(digits);
+    setAmount(formatAmountInput(e.target.value, currency));
   };
 
   // Al elegir categoría se autocompletan el monto y la descripción si están vacíos.
+  // El monto sugerido de la categoría está en guaraníes: solo se usa en cuentas en guaraníes.
   const handleSelectCategory = (category) => {
     setCategoryId(category.id.toString());
-    if (category.defaultAmount && !amount) setAmount(category.defaultAmount.toString());
+    if (category.defaultAmount && !amount && currency === DEFAULT_CURRENCY) {
+      setAmount(formatAmountInput(category.defaultAmount.toString(), DEFAULT_CURRENCY));
+    }
     if (!description && category.name) setDescription(category.name);
     setShowCategoryPicker(false);
   };
@@ -112,23 +141,30 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
     setSubaccountId('');
     setFromSubaccountId('');
     setToSubaccountId('');
+    // Sin destino compatible queda vacío, para no mostrar una cuenta de otra moneda.
     if (newType === 'transfer') {
-      const otherAccounts = accounts.filter((account) => account.id !== Number(accountId));
-      if (otherAccounts.length > 0) setToAccountId(otherAccounts[0].id);
+      const otherAccounts = destinationsFor(accounts, accountId);
+      setToAccountId(otherAccounts[0]?.id ?? '');
     }
   };
 
-  // Cambia la cuenta (de origen) y limpia las subdivisiones de origen; si coincide con el
-  // destino de una transferencia, mueve el destino a la primera cuenta distinta
-  // (sin limpiar la subdivisión de destino).
+  // Cambia la cuenta (de origen) y limpia las subdivisiones de origen. Si la cuenta
+  // nueva es de otra moneda, borra el monto (el mismo número vale otra cosa). En una
+  // transferencia, si el destino quedó igual al origen o en otra moneda, lo mueve a la
+  // primera cuenta compatible, o lo vacía si no hay, y descarta la subdivisión de
+  // destino (los ids de subdivisión son de cada cuenta).
   const handleAccountChange = (newAccountId) => {
+    const newAccount = accounts.find((account) => account.id === Number(newAccountId));
+    if (currencyOf(newAccount) !== currency) setAmount('');
     setAccountId(newAccountId);
     setSubaccountId('');
     setFromSubaccountId('');
-    if (isTransfer && Number(newAccountId) === Number(toAccountId)) {
-      const otherAccounts = accounts.filter((account) => account.id !== Number(newAccountId));
-      if (otherAccounts.length > 0) setToAccountId(otherAccounts[0].id);
-    }
+    if (!isTransfer) return;
+    const otherAccounts = destinationsFor(accounts, newAccountId);
+    const isDestinationValid = otherAccounts.some((account) => account.id === Number(toAccountId));
+    if (isDestinationValid) return;
+    setToAccountId(otherAccounts[0]?.id ?? '');
+    setToSubaccountId('');
   };
 
   return (
@@ -167,14 +203,14 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
           <div className="relative">
             <input
               type="text"
-              inputMode="numeric"
-              value={fmtInput(amount)}
+              inputMode={amountInputMode(currency)}
+              value={formatAmountInput(amount, currency)}
               onChange={handleAmountChange}
               placeholder="0"
               className="w-full bg-[#262626] rounded-xl px-4 py-4 text-2xl font-bold text-center text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
               required
             />
-            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] text-lg">Gs</span>
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] text-lg">{currencyUnit(currency)}</span>
           </div>
         </div>
 
@@ -191,7 +227,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                 >
                   {accounts.map((account) => (
                     <option key={account.id} value={account.id}>
-                      {account.name} ({fmt(account.balance)} Gs)
+                      {account.name} ({formatMoney(account.balance, currencyOf(account))})
                     </option>
                   ))}
                 </select>
@@ -214,7 +250,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                     <option value="">General (sin subdivisión)</option>
                     {sourceSubaccounts.map((subaccount) => (
                       <option key={subaccount.id} value={subaccount.id}>
-                        {subaccount.name} ({fmt(subaccount.allocated)} Gs)
+                        {subaccount.name} ({formatMoney(subaccount.allocated, currency)})
                       </option>
                     ))}
                   </select>
@@ -237,7 +273,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                 >
                   {destinationAccounts.map((account) => (
                     <option key={account.id} value={account.id}>
-                      {account.name} ({fmt(account.balance)} Gs)
+                      {account.name} ({formatMoney(account.balance, currencyOf(account))})
                     </option>
                   ))}
                 </select>
@@ -246,6 +282,12 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                   className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
                 />
               </div>
+              {hasNoCompatibleDestination && (
+                <p className="text-[#ff6b6b] text-xs mt-2">
+                  No hay otra cuenta en {CURRENCIES[currency].name.toLowerCase()}. No se puede transferir entre
+                  monedas.
+                </p>
+              )}
             </div>
 
             {toSubaccounts.length > 0 && (
@@ -260,7 +302,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                     <option value="">General (sin subdivisión)</option>
                     {toSubaccounts.map((subaccount) => (
                       <option key={subaccount.id} value={subaccount.id}>
-                        {subaccount.name} ({fmt(subaccount.allocated)} Gs)
+                        {subaccount.name} ({formatMoney(subaccount.allocated, currencyOf(destinationAccount))})
                       </option>
                     ))}
                   </select>
@@ -308,7 +350,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                     <option value="">General (sin subdivisión)</option>
                     {sourceSubaccounts.map((subaccount) => (
                       <option key={subaccount.id} value={subaccount.id}>
-                        {subaccount.name} ({fmt(subaccount.allocated)} Gs)
+                        {subaccount.name} ({formatMoney(subaccount.allocated, currency)})
                       </option>
                     ))}
                   </select>
@@ -380,7 +422,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
           </button>
           <button
             type="submit"
-            disabled={isSaving || !amount}
+            disabled={isSaving || !hasAmount || hasNoCompatibleDestination}
             className={`flex-1 py-4 rounded-xl font-semibold text-white transition-all disabled:opacity-50 ${type === 'expense' ? 'bg-[#ff6b6b]' : type === 'income' ? 'bg-[#00d09c]' : 'bg-[#8b5cf6]'}`}
           >
             {isSaving ? 'Guardando...' : isTransfer ? 'Transferir' : 'Guardar'}
@@ -416,7 +458,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                   </div>
                   <p className="text-white font-medium text-sm">{category.name}</p>
                   {category.defaultAmount && (
-                    <span className="text-xs text-[#8b5cf6]">{fmt(category.defaultAmount)} Gs</span>
+                    <span className="text-xs text-[#8b5cf6]">{formatAmount(category.defaultAmount)} Gs</span>
                   )}
                 </button>
               ))}
