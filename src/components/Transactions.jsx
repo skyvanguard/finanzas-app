@@ -66,7 +66,9 @@ export default function Transactions({ accounts, categories, transactions: appTr
   const [currentDate, setCurrentDate] = useState(new Date());
   const [filter, setFilter] = useState('all');
   const [editingTransaction, setEditingTransaction] = useState(null);
-  const monthLabel = currentDate.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+  // "noviembre de 2026" -> "Noviembre de 2026" (CSS capitalize pondría "De").
+  const monthName = currentDate.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+  const monthLabel = monthName.charAt(0).toUpperCase() + monthName.slice(1);
 
   // Recarga al cambiar de mes y cuando cambian los datos de la app (después de
   // agregar, editar o borrar, que llaman a onRefresh). Si el mes cambia antes
@@ -187,7 +189,7 @@ export default function Transactions({ accounts, categories, transactions: appTr
           <ChevronLeft size={20} />
         </button>
         <div className="text-center">
-          <p className="text-white text-lg font-semibold capitalize">{monthLabel}</p>
+          <p className="text-white text-lg font-semibold">{monthLabel}</p>
           <p className="text-white/60 text-xs">{transactions.length} movimientos</p>
         </div>
         <div className="flex items-center gap-1">

@@ -11,6 +11,7 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  EXPORT_VERSION,
   exportData,
   getDB,
   getTheme,
@@ -518,7 +519,7 @@ export default function Settings({ onRefresh }) {
         <div className="card p-4 space-y-4">
           <div className="flex justify-between items-center">
             <span className="text-[#666] text-sm">Versión</span>
-            <span className="text-white font-medium">1.1.0</span>
+            <span className="text-white font-medium">{EXPORT_VERSION}</span>
           </div>
           <div className="flex justify-between items-center">
             <span className="text-[#666] text-sm">Almacenamiento</span>

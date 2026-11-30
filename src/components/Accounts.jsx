@@ -336,7 +336,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
               <Icon size={20} style={{ color: account.color }} />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-white font-medium truncate">{account.name}</p>
+              <p className="text-white font-medium line-clamp-2 break-words">{account.name}</p>
               <p className="text-[#666] text-xs">
                 {ACCOUNT_TYPES.find((accountType) => accountType.id === account.type)?.label}
               </p>
@@ -378,7 +378,9 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
             className="w-full mt-3 flex items-center justify-center gap-2 text-[#888] text-sm py-2"
           >
             <Layers size={16} />
-            {subaccounts.length > 0 ? `${subaccounts.length} subdivisiones` : 'Agregar subdivisiones'}
+            {subaccounts.length > 0
+              ? `${subaccounts.length} ${subaccounts.length === 1 ? 'subdivisión' : 'subdivisiones'}`
+              : 'Agregar subdivisiones'}
             {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
         </div>
