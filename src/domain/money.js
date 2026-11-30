@@ -87,14 +87,17 @@ const splitDecimal = (raw) => {
   return [raw, null];
 };
 
-/**
- * Texto del input mientras se escribe. Guaraníes: solo dígitos con separador
- * de miles. Dólares: además una coma decimal con hasta dos dígitos.
- */
-export const formatAmountInput = (text, currency = DEFAULT_CURRENCY) => {
-  if (!text) return '';
+const MINUS = '-';
+
+// Separa el signo. Solo cuenta si se permiten negativos (saldos de cuentas) y
+// el texto empieza con "-"; en montos de movimientos el "-" se descarta.
+const splitSign = (text, allowNegative) => {
+  const raw = String(text).trim();
+  return allowNegative && raw.startsWith(MINUS) ? [MINUS, raw.slice(1)] : ['', raw];
+};
+
+const formatUnsignedInput = (raw, currency) => {
   const decimals = decimalsOf(currency);
-  const raw = String(text);
   if (decimals === 0) return groupDigits(onlyDigits(raw));
 
   const [integerPart, fractionPart] = splitDecimal(raw);
@@ -104,17 +107,33 @@ export const formatAmountInput = (text, currency = DEFAULT_CURRENCY) => {
   return `${integerText || '0'}${DECIMAL_SEPARATOR}${fraction}`;
 };
 
-/** Texto del input -> entero en unidad mínima (0 si está vacío). */
-export const parseAmountInput = (text, currency = DEFAULT_CURRENCY) => {
-  if (!text) return 0;
+const parseUnsignedInput = (raw, currency) => {
   const decimals = decimalsOf(currency);
-  const raw = String(text);
   if (decimals === 0) return parseInt(onlyDigits(raw), 10) || 0;
 
   const [integerPart, fractionPart] = splitDecimal(raw);
   const integerValue = parseInt(onlyDigits(integerPart), 10) || 0;
   const fraction = onlyDigits(fractionPart ?? '').slice(0, decimals).padEnd(decimals, '0');
   return integerValue * 10 ** decimals + (parseInt(fraction, 10) || 0);
+};
+
+/**
+ * Texto del input mientras se escribe. Guaraníes: solo dígitos con separador
+ * de miles. Dólares: además una coma decimal con hasta dos dígitos. Con
+ * `allowNegative` (saldos de cuentas) se conserva un "-" inicial.
+ */
+export const formatAmountInput = (text, currency = DEFAULT_CURRENCY, { allowNegative = false } = {}) => {
+  if (!text) return '';
+  const [sign, raw] = splitSign(text, allowNegative);
+  return sign + formatUnsignedInput(raw, currency);
+};
+
+/** Texto del input -> entero en unidad mínima (0 si está vacío). */
+export const parseAmountInput = (text, currency = DEFAULT_CURRENCY, { allowNegative = false } = {}) => {
+  if (!text) return 0;
+  const [sign, raw] = splitSign(text, allowNegative);
+  const value = parseUnsignedInput(raw, currency);
+  return sign && value ? -value : value;
 };
 
 /** Monto guardado -> texto para precargar un input al editar. */

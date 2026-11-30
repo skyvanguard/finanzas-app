@@ -81,4 +81,22 @@ describe('parseBackup', () => {
     expect(() => parseBackup({ accounts: [], settings: [{ value: true }] })).toThrow('ajustes sin "key"');
     expect(() => parseBackup({ settings: [] })).toThrow('no tiene datos');
   });
+
+  it('rechaza movimientos cuya moneda no coincide con la de su cuenta', () => {
+    const accounts = [{ id: 1, currency: 'USD' }, { id: 2 }];
+    expect(() => parseBackup({ accounts, transactions: [{ id: 1, accountId: 1, currency: 'PYG' }] })).toThrow('moneda');
+    expect(() => parseBackup({ accounts, transactions: [{ id: 2, accountId: 1 }] })).toThrow('moneda');
+    expect(() => parseBackup({
+      accounts, transactions: [{ id: 3, type: 'transfer', fromAccountId: 2, toAccountId: 1, currency: 'PYG' }],
+    })).toThrow('moneda');
+    // Coherentes, o con cuentas que ya no están en el backup (historial): se aceptan.
+    expect(() => parseBackup({
+      accounts,
+      transactions: [
+        { id: 4, accountId: 1, currency: 'USD' },
+        { id: 5, accountId: 2 },
+        { id: 6, accountId: 99, currency: 'USD' },
+      ],
+    })).not.toThrow();
+  });
 });

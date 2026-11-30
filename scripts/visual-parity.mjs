@@ -1,18 +1,19 @@
 // Paridad visual entre dos builds de la PWA.
-// Uso: npm run parity -- <distA> <distB> <outDir> [seed.json]
+// Uso: npm run parity -- <distA> <distB> <outDir> [backup.json a importar]
 // Requiere Microsoft Edge instalado (se usa como navegador headless).
 // Sirve cada dist en un puerto propio, siembra los mismos datos, congela la fecha,
 // recorre las vistas y compara capturas píxel a píxel.
 import { createServer } from 'node:http';
-import { readFile, mkdir, writeFile, stat } from 'node:fs/promises';
+import { readFile, mkdir, writeFile, stat, rm } from 'node:fs/promises';
 import { join, extname, normalize, resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
 import { chromium } from 'playwright-core';
 import { PNG } from 'pngjs';
 import pixelmatch from 'pixelmatch';
 
 const [distA, distB, outDir, seedPath] = process.argv.slice(2);
 if (!distA || !distB || !outDir) {
-  console.error('Uso: npm run parity -- <distA> <distB> <outDir> [seed.json]');
+  console.error('Uso: npm run parity -- <distA> <distB> <outDir> [backup.json a importar]');
   process.exit(1);
 }
 
@@ -44,6 +45,28 @@ const serve = (root) => new Promise((ok) => {
   server.listen(0, '127.0.0.1', () => ok({ server, port: server.address().port }));
 });
 
+// Carga los datos de prueba con "Importar" en Ajustes, como lo haría el usuario:
+// la app ya no trae datos empaquetados. Se importa sin `settings` para que un
+// fondo de pantalla o tema del archivo no afecte la comparación.
+async function seedByImport(page, seedFile) {
+  const backup = JSON.parse(await readFile(seedFile, 'utf-8'));
+  delete backup.settings;
+  // En la carpeta temporal del sistema: si el proceso se corta, no queda en outDir.
+  const sanitized = join(tmpdir(), `parity-seed-${process.pid}.json`);
+  await writeFile(sanitized, JSON.stringify(backup));
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.locator('nav button', { hasText: 'Ajustes' }).click();
+  try {
+    await page.locator('input[type="file"][accept*="json"]').setInputFiles(sanitized);
+  } finally {
+    // La copia puede tener datos reales: no se deja en la carpeta de salida.
+    await rm(sanitized, { force: true });
+  }
+  // Las versiones nuevas recargan la página después de importar.
+  await page.waitForTimeout(1500);
+  await page.locator('nav button', { hasText: 'Inicio' }).waitFor({ timeout: 15000 });
+}
+
 async function capture(browser, dist, label) {
   const { server, port } = await serve(dist);
   const context = await browser.newContext({
@@ -56,7 +79,6 @@ async function capture(browser, dist, label) {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
   await page.clock.setFixedTime(FIXED_NOW);
   await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
-  if (seedPath) await page.route('**/backup-data.json', (r) => r.fulfill({ path: seedPath, contentType: 'application/json' }));
 
   const shots = {};
   const snap = async (name) => {
@@ -67,6 +89,7 @@ async function capture(browser, dist, label) {
 
   await page.goto(`http://127.0.0.1:${port}/`);
   await page.locator('nav button', { hasText: 'Inicio' }).waitFor({ timeout: 15000 });
+  if (seedPath) await seedByImport(page, seedPath);
   for (const [navLabel, name] of VIEWS) {
     await page.locator('nav button', { hasText: navLabel }).click();
     await snap(name);

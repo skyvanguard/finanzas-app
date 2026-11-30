@@ -9,8 +9,3 @@ export const freshDatabase = async () => {
   return import('../db/database.js');
 };
 
-// Respuesta de fetch para /backup-data.json.
-export const backupResponse = (backup) => ({
-  ok: true,
-  json: async () => backup,
-});

@@ -4,7 +4,6 @@ import {
   Download,
   ImageIcon,
   Palette,
-  RefreshCw,
   Smartphone,
   Sun,
   Trash2,
@@ -17,10 +16,11 @@ import {
   getTheme,
   getWallpaper,
   importData,
-  reloadFromBackup,
   saveTheme,
   saveWallpaper,
 } from '../db/database';
+import { userMessage } from '../domain/errors';
+import { getLocalDate } from '../utils/dateHelpers';
 
 // Paleta de colores disponibles para personalizar el tema.
 const THEME_COLOR_PALETTE = [
@@ -41,11 +41,62 @@ const THEME_COLOR_PALETTE = [
   '#a855f7',
 ];
 
+const DEFAULT_WALLPAPER = { image: null, brightness: 50 };
+
+// La foto de fondo se achica antes de guardarla: guardada tal cual ocupa varios MB
+// en IndexedDB y en cada backup.
+const WALLPAPER_MAX_SIDE_PX = 1600;
+const WALLPAPER_JPEG_QUALITY = 0.8;
+
+// Aplica los colores del tema como variables CSS globales.
+const applyTheme = (colors) => {
+  document.documentElement.style.setProperty('--color-primary', colors.primary);
+  document.documentElement.style.setProperty('--color-income', colors.income);
+  document.documentElement.style.setProperty('--color-expense', colors.expense);
+  document.documentElement.style.setProperty('--color-transfer', colors.transfer);
+};
+
+// Decodifica una imagen; rechaza si el navegador no puede leerla (archivo dañado,
+// formato no soportado o que no es una imagen).
+const loadImage = (src) =>
+  new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('No se pudo leer la imagen'));
+    image.src = src;
+  });
+
+// Devuelve la foto como data URL JPEG con el lado mayor de a lo sumo 1600 px.
+const downscaleWallpaper = async (file) => {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = await loadImage(objectUrl);
+    const { naturalWidth: width, naturalHeight: height } = image;
+    if (!width || !height) throw new Error('La imagen no tiene tamaño');
+
+    const scale = Math.min(1, WALLPAPER_MAX_SIDE_PX / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Canvas 2D no disponible');
+    // JPEG no tiene transparencia: las zonas transparentes quedan negras a propósito.
+    context.fillStyle = '#000';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', WALLPAPER_JPEG_QUALITY);
+    // Si el canvas falla (p. ej. sin memoria) toDataURL devuelve "data:,".
+    if (!dataUrl.startsWith('data:image/jpeg')) throw new Error('No se pudo convertir la imagen');
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+};
+
 // Pantalla de ajustes: tema, fondo de pantalla, respaldo de datos y zona de peligro.
-export default function Settings({ onRefresh }) {
+export default function Settings() {
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
-  const [isReloading, setIsReloading] = useState(false);
   // Estado declarado en el original pero nunca leído ni actualizado (se conserva por fidelidad).
   const [_unusedFlag, _setUnusedFlag] = useState(false);
   const [theme, setTheme] = useState({
@@ -55,62 +106,102 @@ export default function Settings({ onRefresh }) {
     transfer: '#8b5cf6',
   });
   const [editingColor, setEditingColor] = useState(null);
-  const [wallpaper, setWallpaper] = useState({ image: null, brightness: 50 });
+  const [wallpaper, setWallpaper] = useState(DEFAULT_WALLPAPER);
+  // Último fondo mostrado. Los guardados lo leen de acá y no del estado capturado
+  // por cada handler, que puede estar viejo (p. ej. al soltar el control de brillo).
+  const wallpaperRef = useRef(DEFAULT_WALLPAPER);
   const importInputRef = useRef(null);
   const wallpaperInputRef = useRef(null);
+  const brightnessInputRef = useRef(null);
 
   useEffect(() => {
-    loadTheme();
-    loadWallpaper();
+    let isActive = true;
+    const loadTheme = async () => {
+      const data = await getTheme();
+      if (!isActive) return;
+      setTheme(data);
+      applyTheme(data);
+    };
+    const loadWallpaper = async () => {
+      const data = await getWallpaper();
+      if (!isActive) return;
+      wallpaperRef.current = data;
+      setWallpaper(data);
+    };
+    loadTheme().catch((error) => console.error('Error al cargar el tema:', error));
+    loadWallpaper().catch((error) => console.error('Error al cargar el fondo:', error));
+    return () => {
+      isActive = false;
+    };
   }, []);
 
-  const loadWallpaper = async () => {
-    const data = await getWallpaper();
-    setWallpaper(data);
+  // El brillo se guarda una sola vez al soltar el control: el evento nativo `change`
+  // de un range salta al terminar de arrastrar (o con cada tecla). Mientras se
+  // arrastra solo se actualiza la vista previa (onChange de React = evento `input`).
+  useEffect(() => {
+    const input = brightnessInputRef.current;
+    if (!input) return undefined;
+    const persistBrightness = async () => {
+      try {
+        // Se lee el valor del propio control por si `change` llegara sin un `input` previo.
+        await saveWallpaper({ ...wallpaperRef.current, brightness: Number(input.value) });
+      } catch (error) {
+        console.error('Error:', error);
+        alert(userMessage(error, 'Error al guardar el brillo'));
+      }
+    };
+    input.addEventListener('change', persistBrightness);
+    return () => input.removeEventListener('change', persistBrightness);
+  }, []);
+
+  // Muestra un fondo en Ajustes y en toda la app (no lo guarda).
+  const showWallpaper = (next) => {
+    wallpaperRef.current = next;
+    setWallpaper(next);
+    window.dispatchEvent(new CustomEvent('wallpaper-changed', { detail: next }));
   };
 
-  // Lee la imagen elegida como data URL, la guarda y avisa a la app del cambio.
+  // Achica la imagen elegida, la guarda y recién entonces la muestra.
   const handleWallpaperUpload = async (event) => {
     const file = event.target.files?.[0];
+    event.target.value = '';
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = async (loadEvent) => {
-      const updated = { ...wallpaper, image: loadEvent.target.result };
-      setWallpaper(updated);
+    let image;
+    try {
+      image = await downscaleWallpaper(file);
+    } catch (error) {
+      console.error('Error:', error);
+      alert('No se pudo cargar la imagen. Probá con otra foto.');
+      return;
+    }
+
+    const updated = { ...wallpaperRef.current, image };
+    try {
       await saveWallpaper(updated);
-      window.dispatchEvent(new CustomEvent('wallpaper-changed', { detail: updated }));
-    };
-    reader.readAsDataURL(file);
-    event.target.value = '';
+      // Si se movió el brillo mientras se guardaba, ese guardado llevó la imagen
+      // anterior: se guarda de nuevo la combinación vigente.
+      const latest = { ...wallpaperRef.current, image };
+      if (latest.brightness !== updated.brightness) await saveWallpaper(latest);
+      showWallpaper(latest);
+    } catch (error) {
+      console.error('Error:', error);
+      alert(userMessage(error, 'Error al guardar el fondo'));
+    }
   };
 
-  const handleBrightnessChange = async (value) => {
-    const updated = { ...wallpaper, brightness: Number(value) };
-    setWallpaper(updated);
-    await saveWallpaper(updated);
-    window.dispatchEvent(new CustomEvent('wallpaper-changed', { detail: updated }));
+  const handleBrightnessPreview = (value) => {
+    showWallpaper({ ...wallpaperRef.current, brightness: Number(value) });
   };
 
   const handleResetWallpaper = async () => {
-    const defaults = { image: null, brightness: 50 };
-    setWallpaper(defaults);
-    await saveWallpaper(defaults);
-    window.dispatchEvent(new CustomEvent('wallpaper-changed', { detail: defaults }));
-  };
-
-  const loadTheme = async () => {
-    const data = await getTheme();
-    setTheme(data);
-    applyTheme(data);
-  };
-
-  // Aplica los colores del tema como variables CSS globales.
-  const applyTheme = (colors) => {
-    document.documentElement.style.setProperty('--color-primary', colors.primary);
-    document.documentElement.style.setProperty('--color-income', colors.income);
-    document.documentElement.style.setProperty('--color-expense', colors.expense);
-    document.documentElement.style.setProperty('--color-transfer', colors.transfer);
+    try {
+      await saveWallpaper(DEFAULT_WALLPAPER);
+      showWallpaper(DEFAULT_WALLPAPER);
+    } catch (error) {
+      console.error('Error:', error);
+      alert(userMessage(error, 'Error al guardar el fondo'));
+    }
   };
 
   const handleColorChange = async (key, color) => {
@@ -121,23 +212,8 @@ export default function Settings({ onRefresh }) {
     setEditingColor(null);
   };
 
-  const handleReloadBackup = async () => {
-    if (confirm('¿Recargar todos los datos desde el backup? Esto reemplazará los datos actuales.')) {
-      setIsReloading(true);
-      try {
-        await reloadFromBackup();
-        alert('Datos recargados correctamente');
-        window.location.reload();
-      } catch (error) {
-        console.error('Error:', error);
-        alert('Error al recargar: ' + error.message);
-      } finally {
-        setIsReloading(false);
-      }
-    }
-  };
-
-  // Descarga un JSON con todos los datos de la base.
+  // Descarga un JSON con todos los datos de la base. El nombre lleva la fecha
+  // local: con toISOString() (UTC) un backup hecho de noche salía con la de mañana.
   const handleExport = async () => {
     setIsExporting(true);
     try {
@@ -146,7 +222,7 @@ export default function Settings({ onRefresh }) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `finanzas-backup-${new Date().toISOString().split('T')[0]}.json`;
+      link.download = `finanzas-backup-${getLocalDate()}.json`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -154,18 +230,19 @@ export default function Settings({ onRefresh }) {
       alert('Backup exportado correctamente');
     } catch (error) {
       console.error('Error:', error);
-      alert('Error al exportar');
+      alert(userMessage(error, 'Error al exportar'));
     } finally {
       setIsExporting(false);
     }
   };
 
   const handleImport = async (event) => {
-    const file = event.target.files?.[0];
+    const input = event.target;
+    const file = input.files?.[0];
     if (!file) return;
 
     if (!confirm('¿Reemplazar todos los datos actuales con este backup?')) {
-      event.target.value = '';
+      input.value = '';
       return;
     }
 
@@ -174,19 +251,22 @@ export default function Settings({ onRefresh }) {
       const text = await file.text();
       await importData(text);
       alert('Datos importados correctamente');
-      onRefresh();
+      // Recarga completa para aplicar tema, fondo y datos importados. Sin esto, el
+      // fondo viejo que queda en pantalla podía pisar al importado al tocar el brillo.
+      window.location.reload();
     } catch (error) {
       console.error('Error:', error);
-      alert('Error al importar');
+      alert(userMessage(error, 'Error al importar'));
     } finally {
       setIsImporting(false);
-      event.target.value = '';
+      input.value = '';
     }
   };
 
+  // Borra los movimientos pero no toca los saldos: son el dinero real de cada cuenta.
   const handleResetTransactions = async () => {
     if (
-      confirm('¿Eliminar TODAS las transacciones?') &&
+      confirm('¿Eliminar TODAS las transacciones? Los saldos de tus cuentas no cambian.') &&
       confirm('ÚLTIMA ADVERTENCIA: Esta acción no se puede deshacer.')
     ) {
       try {
@@ -195,7 +275,7 @@ export default function Settings({ onRefresh }) {
         window.location.reload();
       } catch (error) {
         console.error('Error:', error);
-        alert('Error al reiniciar');
+        alert(userMessage(error, 'Error al reiniciar'));
       }
     }
   };
@@ -404,11 +484,12 @@ export default function Settings({ onRefresh }) {
             <div className="flex items-center gap-3">
               <Sun size={14} className="text-white/40" />
               <input
+                ref={brightnessInputRef}
                 type="range"
                 min="10"
                 max="100"
                 value={wallpaper.brightness}
-                onChange={(event) => handleBrightnessChange(event.target.value)}
+                onChange={(event) => handleBrightnessPreview(event.target.value)}
                 className="flex-1 h-1.5 rounded-full appearance-none cursor-pointer"
                 style={{
                   background: `linear-gradient(to right, #8b5cf6 ${wallpaper.brightness}%, rgba(255,255,255,0.15) ${wallpaper.brightness}%)`,
@@ -474,26 +555,10 @@ export default function Settings({ onRefresh }) {
               <ChevronRight size={18} className="text-[#444]" />
             )}
           </button>
-          <input ref={importInputRef} type="file" accept=".json" onChange={handleImport} className="hidden" />
-          <button
-            onClick={handleReloadBackup}
-            disabled={isReloading}
-            className="w-full p-4 flex items-center gap-4 text-left border-t border-[#2a2a2a]"
-          >
-            <div className="w-11 h-11 bg-[#8b5cf6]/20 rounded-xl flex items-center justify-center">
-              <RefreshCw size={20} className="text-[#8b5cf6]" />
-            </div>
-            <div className="flex-1">
-              <p className="text-white font-medium">Recargar Backup</p>
-              <p className="text-[#666] text-xs">Restaura datos corregidos</p>
-            </div>
-            {isReloading ? (
-              <div className="w-5 h-5 border-2 border-[#8b5cf6]/30 border-t-[#8b5cf6] rounded-full animate-spin" />
-            ) : (
-              <ChevronRight size={18} className="text-[#444]" />
-            )}
-          </button>
         </div>
+        {/* Fuera de la tarjeta: divide-y le pone borde inferior a todo hijo que no sea
+            el último, y con el input oculto al final "Importar" quedaba con una línea suelta. */}
+        <input ref={importInputRef} type="file" accept=".json" onChange={handleImport} className="hidden" />
       </div>
 
       {/* Zona de peligro */}

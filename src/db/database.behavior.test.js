@@ -1,7 +1,7 @@
 // Comportamiento actual que hay que conservar: saldos de cuentas y subcuentas,
 // transferencias, edición, borrado, exportar/importar y siembra inicial.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { freshDatabase, backupResponse } from '../test/freshDatabase';
+import { freshDatabase } from '../test/freshDatabase';
 
 let db;
 
@@ -175,25 +175,22 @@ describe('exportar e importar', () => {
 });
 
 describe('siembra inicial', () => {
-  it('carga /backup-data.json cuando existe', async () => {
-    vi.stubGlobal('fetch', async () => backupResponse({ accounts: [{ id: 7, name: 'Del backup', balance: 5 }] }));
-    await db.seedInitialData(await db.initDB());
-
-    expect((await db.getAccounts()).map((account) => account.name)).toEqual(['Del backup']);
-    expect(await db.getCategories()).toEqual([]);
-  });
-
-  it('sin backup crea la cuenta Efectivo y las 14 categorías por defecto', async () => {
-    vi.stubGlobal('fetch', async () => { throw new TypeError('sin red'); });
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+  it('una base vacía arranca con la cuenta Efectivo y las 14 categorías por defecto', async () => {
     await db.seedInitialData(await db.initDB());
 
     expect((await db.getAccounts()).map((account) => account.name)).toEqual(['Efectivo']);
     expect(await db.getCategories()).toHaveLength(14);
   });
 
+  it('nunca pide datos al servidor: la app no trae datos de nadie empaquetados', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    await db.seedInitialData(await db.initDB());
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('no vuelve a sembrar si ya se inicializó', async () => {
-    vi.stubGlobal('fetch', async () => backupResponse({ accounts: [{ id: 1, name: 'Única' }] }));
     const connection = await db.initDB();
     await db.seedInitialData(connection);
     await db.seedInitialData(connection);

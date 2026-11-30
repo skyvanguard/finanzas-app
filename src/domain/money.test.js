@@ -107,6 +107,22 @@ describe('input de montos', () => {
     expect(typeInto('15.0', 'PYG')).toBe('150');
   });
 
+  it('saldos negativos: con allowNegative el signo se conserva al escribir y al leer', () => {
+    const negative = { allowNegative: true };
+    expect(formatAmountInput('-', 'PYG', negative)).toBe('-');
+    expect(formatAmountInput('-1500000', 'PYG', negative)).toBe('-1.500.000');
+    expect(formatAmountInput('-1250,5', 'USD', negative)).toBe('-1.250,5');
+    expect(parseAmountInput('-1.500.000', 'PYG', negative)).toBe(-1500000);
+    expect(parseAmountInput('-1.250,50', 'USD', negative)).toBe(-125050);
+    expect(parseAmountInput('-', 'PYG', negative)).toBe(0);
+    expect(parseAmountInput(amountToInput(-25000, 'PYG'), 'PYG', negative)).toBe(-25000);
+  });
+
+  it('sin allowNegative (montos de movimientos) el signo se descarta como siempre', () => {
+    expect(formatAmountInput('-1500', 'PYG')).toBe('1.500');
+    expect(parseAmountInput('-1.500', 'PYG')).toBe(1500);
+  });
+
   it('un monto guardado vuelve al input tal como se muestra', () => {
     expect(amountToInput(125050, 'USD')).toBe('1.250,50');
     expect(amountToInput(1500000, 'PYG')).toBe('1.500.000');

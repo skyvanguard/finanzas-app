@@ -1,4 +1,5 @@
-// Datos con los que arranca una base vacía cuando no hay /backup-data.json.
+// Datos con los que arranca una base vacía: una cuenta de efectivo y categorías
+// de ejemplo. La app nunca trae datos de nadie empaquetados.
 
 export const DEFAULT_ACCOUNTS = [
   { name: 'Efectivo', type: 'cash', balance: 0, color: '#00d09c', icon: 'banknote' },

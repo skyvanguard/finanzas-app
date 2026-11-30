@@ -1,7 +1,7 @@
 // Integridad de los datos: ninguna operación deja saldos o datos a medias,
 // y restaurar o importar nunca borra lo que hay si el origen no sirve.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { freshDatabase, backupResponse } from '../test/freshDatabase';
+import { freshDatabase } from '../test/freshDatabase';
 
 let db;
 
@@ -117,6 +117,21 @@ describe('operaciones atómicas', () => {
   });
 });
 
+describe('errores de negocio', () => {
+  it('las reglas violadas llegan como BusinessRuleError, con un mensaje para mostrar', async () => {
+    const { bank, cash } = await createTwoAccounts();
+    const usd = await db.addAccount({ name: 'USD', type: 'bank', currency: 'USD' });
+    const rule = { name: 'BusinessRuleError' };
+
+    await expect(db.addTransfer({ amount: 1, fromAccountId: bank, toAccountId: bank })).rejects.toMatchObject(rule);
+    await expect(db.addTransfer({ amount: 1, fromAccountId: bank, toAccountId: usd })).rejects.toMatchObject(rule);
+    await expect(db.addTransaction({ type: 'expense', amount: 1, accountId: 999 })).rejects.toMatchObject(rule);
+    await expect(db.updateAccount(cash, { currency: 'USD' })).rejects.toMatchObject(rule);
+    await expect(db.importData('esto no es json')).rejects.toMatchObject({ ...rule, message: 'El archivo no es un backup válido (JSON)' });
+    await expect(db.importData('{}')).rejects.toMatchObject(rule);
+  });
+});
+
 describe('pago de cuotas', () => {
   const createLoan = async (accountId, paidInstallments = 0) =>
     db.addLoan({ name: 'Auto', totalInstallments: 3, paidInstallments, monthlyPayment: 100, dueDay: 5, accountId });
@@ -209,50 +224,8 @@ describe('importar', () => {
   it('un backup sin ajustes no hace que la app vuelva a sembrar datos al reiniciar', async () => {
     await db.importData(JSON.stringify({ accounts: [{ id: 1, name: 'Importada', balance: 0 }] }));
 
-    vi.stubGlobal('fetch', async () => { throw new TypeError('sin red'); });
-    vi.spyOn(console, 'log').mockImplementation(() => {});
     await db.seedInitialData(await db.initDB());
 
     expect((await db.getAccounts()).map((account) => account.name)).toEqual(['Importada']);
-  });
-});
-
-describe('recargar desde /backup-data.json', () => {
-  it('si el backup no se puede descargar no borra nada', async () => {
-    const { bank } = await createTwoAccounts();
-    vi.stubGlobal('fetch', async () => { throw new TypeError('sin red'); });
-
-    await expect(db.reloadFromBackup()).rejects.toThrow();
-    expect((await accountById(bank)).balance).toBe(1000);
-  });
-
-  it('reemplaza los datos pero conserva el tema y el fondo de pantalla', async () => {
-    await createTwoAccounts();
-    await db.saveTheme({ primary: '#123456', income: '#000001', expense: '#000002', transfer: '#000003' });
-    await db.saveWallpaper({ image: 'data:image/png;base64,AAA', brightness: 80 });
-    vi.stubGlobal('fetch', async () => backupResponse({ accounts: [{ id: 9, name: 'Del backup', balance: 1 }] }));
-
-    await db.reloadFromBackup();
-
-    expect((await db.getAccounts()).map((account) => account.name)).toEqual(['Del backup']);
-    expect((await db.getTheme()).primary).toBe('#123456');
-    expect((await db.getWallpaper()).brightness).toBe(80);
-  });
-});
-
-describe('siembra inicial', () => {
-  it('si el backup existe pero falla al guardarse, no deja nada a medias ni siembra los datos por defecto', async () => {
-    const broken = { accounts: [{ id: 1, name: 'A' }, { id: 1, name: 'B' }] };
-    vi.stubGlobal('fetch', async () => backupResponse(broken));
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    const connection = await db.initDB();
-
-    await expect(db.seedInitialData(connection)).rejects.toThrow();
-    expect(await db.getAccounts()).toEqual([]);
-
-    // Sin marcar como inicializada: el próximo arranque vuelve a intentar.
-    vi.stubGlobal('fetch', async () => backupResponse({ accounts: [{ id: 1, name: 'A' }] }));
-    await db.seedInitialData(connection);
-    expect((await db.getAccounts()).map((account) => account.name)).toEqual(['A']);
   });
 });

@@ -3,6 +3,7 @@ import { getLocalDateTime } from '../utils/dateHelpers';
 import { APPLY, REVERT, accountIdsOf, applyTransaction, nextSubaccountId } from '../domain/ledger';
 import { DATA_STORES, SETTINGS_STORE, parseBackup } from '../domain/backup';
 import { DEFAULT_CURRENCY, currencyOf, isCurrency } from '../domain/money';
+import { BusinessRuleError } from '../domain/errors';
 import { DEFAULT_ACCOUNTS, DEFAULT_CATEGORIES } from './seedDefaults';
 
 export const DB_NAME = 'finanzas-db';
@@ -12,14 +13,13 @@ export const EXPORT_VERSION = '1.2.0';
 
 const ALL_STORES = [...DATA_STORES, SETTINGS_STORE];
 const LEDGER_STORES = ['transactions', 'accounts'];
-const BUNDLED_BACKUP_URL = '/backup-data.json';
 const ACCOUNT_NOT_FOUND = 'Cuenta no encontrada';
 const DIFFERENT_CURRENCY = 'Las cuentas deben ser de la misma moneda';
 
 // Moneda pedida al crear una cuenta o préstamo: PYG si no se indica.
 const currencyOrDefault = (currency) => {
   if (currency === undefined || currency === null || currency === '') return DEFAULT_CURRENCY;
-  if (!isCurrency(currency)) throw new Error(`Moneda no soportada: ${currency}`);
+  if (!isCurrency(currency)) throw new BusinessRuleError(`Moneda no soportada: ${currency}`);
   return currency;
 };
 
@@ -111,17 +111,11 @@ const addRecords = async (tx, records) => {
 };
 
 // ---------------------------------------------------------------------------
-// Siembra inicial, importar y recargar backup
+// Siembra inicial, importar y exportar
 // ---------------------------------------------------------------------------
 
-const fetchBundledBackup = async () => {
-  const response = await fetch(BUNDLED_BACKUP_URL);
-  if (!response.ok) throw new Error('No se encontró el backup');
-  return parseBackup(await response.json());
-};
-
 // Siembra solo una base vacía y sin inicializar; si otro arranque ya lo hizo,
-// no hace nada. Así correrla dos veces da el mismo resultado.
+// no hace nada. Así correrla dos veces (p. ej. StrictMode) da el mismo resultado.
 const seedEmptyDatabase = (records) =>
   runInTransaction(ALL_STORES, async (tx) => {
     const initialized = await tx.objectStore(SETTINGS_STORE).get('initialized');
@@ -131,54 +125,36 @@ const seedEmptyDatabase = (records) =>
     await markInitialized(tx);
   });
 
-// Primera carga: importa /backup-data.json, o crea datos por defecto si no hay
-// backup descargable y válido. Si el backup existe pero no se puede guardar, el
-// error se propaga sin marcar la base como inicializada, para reintentar en el
-// próximo arranque en vez de quedarse para siempre con los datos por defecto.
+// Primera carga: una base vacía arranca con la cuenta Efectivo y categorías de
+// ejemplo. La app nunca trae datos de nadie empaquetados (antes cargaba
+// /backup-data.json): los datos propios entran solo con "Importar", desde un
+// archivo que elige el usuario.
 export const seedInitialData = async (db) => {
   const initialized = await db.get(SETTINGS_STORE, 'initialized');
   if (initialized?.value) return;
-
-  let backup;
-  try {
-    backup = await fetchBundledBackup();
-  } catch (error) {
-    console.log('No se encontró backup, creando datos iniciales...', error);
-    await seedEmptyDatabase(parseBackup({ accounts: DEFAULT_ACCOUNTS, categories: DEFAULT_CATEGORIES }));
-    return;
-  }
-
-  console.log('Cargando datos desde backup...');
-  await seedEmptyDatabase(backup);
-  console.log('Backup cargado exitosamente');
+  await seedEmptyDatabase(parseBackup({ accounts: DEFAULT_ACCOUNTS, categories: DEFAULT_CATEGORIES }));
 };
 
-// Reemplaza todos los datos en una sola transacción. Con `replaceSettings`
-// también reemplaza los ajustes; si no, conserva tema y fondo de pantalla.
-const replaceAllData = (backup, { replaceSettings }) =>
+// Reemplaza todos los datos y ajustes en una sola transacción.
+const replaceAllData = (backup) =>
   runInTransaction(ALL_STORES, async (tx) => {
-    const storesToClear = replaceSettings ? ALL_STORES : DATA_STORES;
-    for (const store of storesToClear) await tx.objectStore(store).clear();
+    for (const store of ALL_STORES) await tx.objectStore(store).clear();
     await addRecords(tx, backup);
-    if (replaceSettings) {
-      for (const setting of backup.settings) await tx.objectStore(SETTINGS_STORE).put(setting);
-    }
+    for (const setting of backup.settings) await tx.objectStore(SETTINGS_STORE).put(setting);
     await markInitialized(tx);
   });
 
 // Reemplaza TODOS los datos y ajustes por los del JSON recibido. Valida el
 // archivo completo antes de borrar nada.
 export const importData = async (jsonString) => {
-  const backup = parseBackup(JSON.parse(jsonString));
-  await replaceAllData(backup, { replaceSettings: true });
-};
-
-// Vuelve a cargar el backup incluido en la app. Lo descarga y valida antes de
-// borrar nada, y conserva tema y fondo de pantalla.
-export const reloadFromBackup = async () => {
-  const backup = await fetchBundledBackup();
-  await replaceAllData(backup, { replaceSettings: false });
-  return true;
+  let data;
+  try {
+    data = JSON.parse(jsonString);
+  } catch {
+    throw new BusinessRuleError('El archivo no es un backup válido (JSON)');
+  }
+  const backup = parseBackup(data);
+  await replaceAllData(backup);
 };
 
 // Exporta todo leyendo en una sola transacción, para que saldos y movimientos
@@ -229,7 +205,7 @@ const modifyAccount = (id, change) =>
 export const updateAccount = (id, updates) =>
   modifyAccount(id, (account) => {
     if (updates.currency !== undefined && updates.currency !== currencyOf(account)) {
-      throw new Error('No se puede cambiar la moneda de una cuenta');
+      throw new BusinessRuleError('No se puede cambiar la moneda de una cuenta');
     }
     const updated = { ...account, ...updates };
     return { account: updated, result: updated };
@@ -320,7 +296,7 @@ const loadAccounts = async (tx, transactions) => {
 
 // Un movimiento nuevo solo puede mover plata de cuentas que existen.
 const requireAccounts = (accounts, transaction) => {
-  if (!accountIdsOf(transaction).every((id) => accounts.has(id))) throw new Error(ACCOUNT_NOT_FOUND);
+  if (!accountIdsOf(transaction).every((id) => accounts.has(id))) throw new BusinessRuleError(ACCOUNT_NOT_FOUND);
 };
 
 // Moneda de las cuentas (cargadas) que toca el movimiento. Si son de monedas
@@ -331,7 +307,7 @@ const sharedCurrency = (accounts, transaction, fallback = DEFAULT_CURRENCY) => {
       .filter((id) => accounts.has(id))
       .map((id) => currencyOf(accounts.get(id))),
   );
-  if (currencies.size > 1) throw new Error(DIFFERENT_CURRENCY);
+  if (currencies.size > 1) throw new BusinessRuleError(DIFFERENT_CURRENCY);
   return currencies.size === 1 ? [...currencies][0] : fallback;
 };
 
@@ -395,8 +371,8 @@ export const updateTransaction = (id, updates) =>
     const accounts = await loadAccounts(tx, [previous, updated]);
     const previousIds = accountIdsOf(previous);
     const newIds = accountIdsOf(updated).filter((accountId) => !previousIds.includes(accountId));
-    if (!newIds.every((accountId) => accounts.has(accountId))) throw new Error(ACCOUNT_NOT_FOUND);
-    if (sharedCurrency(accounts, updated, currency) !== currency) throw new Error(DIFFERENT_CURRENCY);
+    if (!newIds.every((accountId) => accounts.has(accountId))) throw new BusinessRuleError(ACCOUNT_NOT_FOUND);
+    if (sharedCurrency(accounts, updated, currency) !== currency) throw new BusinessRuleError(DIFFERENT_CURRENCY);
     const reverted = applyTransaction(accounts, previous, REVERT);
     await saveAccounts(tx, applyTransaction(reverted, updated, APPLY));
     await transactions.put(updated);
@@ -410,9 +386,9 @@ export const addTransfer = (transfer) =>
     const store = tx.objectStore('accounts');
     const fromAccount = await store.get(transfer.fromAccountId);
     const toAccount = await store.get(transfer.toAccountId);
-    if (!fromAccount || !toAccount) throw new Error(ACCOUNT_NOT_FOUND);
-    if (transfer.fromAccountId === transfer.toAccountId) throw new Error('Las cuentas deben ser diferentes');
-    if (currencyOf(fromAccount) !== currencyOf(toAccount)) throw new Error(DIFFERENT_CURRENCY);
+    if (!fromAccount || !toAccount) throw new BusinessRuleError(ACCOUNT_NOT_FOUND);
+    if (transfer.fromAccountId === transfer.toAccountId) throw new BusinessRuleError('Las cuentas deben ser diferentes');
+    if (currencyOf(fromAccount) !== currencyOf(toAccount)) throw new BusinessRuleError(DIFFERENT_CURRENCY);
 
     const record = {
       type: 'transfer',
@@ -477,8 +453,8 @@ export const payLoanInstallment = (loanId, { accountId, subaccountId = null, dat
   runInTransaction([...LEDGER_STORES, 'loans'], async (tx) => {
     const loans = tx.objectStore('loans');
     const loan = await loans.get(loanId);
-    if (!loan) throw new Error('Préstamo no encontrado');
-    if (loan.paidInstallments >= loan.totalInstallments) throw new Error('El préstamo ya está pagado');
+    if (!loan) throw new BusinessRuleError('Préstamo no encontrado');
+    if (loan.paidInstallments >= loan.totalInstallments) throw new BusinessRuleError('El préstamo ya está pagado');
 
     const currency = currencyOf(loan);
     const payment = {
@@ -494,7 +470,7 @@ export const payLoanInstallment = (loanId, { accountId, subaccountId = null, dat
     const accounts = await loadAccounts(tx, [payment]);
     requireAccounts(accounts, payment);
     if (sharedCurrency(accounts, payment) !== currency) {
-      throw new Error('La cuenta debe ser de la misma moneda que el préstamo');
+      throw new BusinessRuleError('La cuenta debe ser de la misma moneda que el préstamo');
     }
     const id = await tx.objectStore('transactions').add({ ...payment, createdAt: getLocalDateTime() });
     await saveAccounts(tx, applyTransaction(accounts, payment, APPLY));

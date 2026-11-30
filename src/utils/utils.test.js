@@ -38,6 +38,17 @@ describe('fechas locales', () => {
     expect(getDaysUntil(28)).toBe(0);
     expect(getDaysUntil(30)).toBe(2);
     expect(getDaysUntil(5)).toBe(7);
+    expect(getDaysUntil('5')).toBe(7);
+  });
+
+  it('un vencimiento el 29, 30 o 31 cae el último día en los meses cortos', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 28, 12)); // noviembre tiene 30 días
+    expect(getDaysUntil(31)).toBe(2);
+    vi.setSystemTime(new Date(2026, 1, 10, 12)); // febrero 2026 tiene 28 días
+    expect(getDaysUntil(30)).toBe(18);
+    vi.setSystemTime(new Date(2026, 0, 31, 12)); // pasó el 30 de enero: el próximo es el 28 de febrero
+    expect(getDaysUntil(30)).toBe(28);
   });
 
   it('formatea una fecha YYYY-MM-DD sin correrla al día anterior', () => {
