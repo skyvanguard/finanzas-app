@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   ChevronRight,
   Download,
+  FileText,
   ImageIcon,
   Palette,
   Smartphone,
@@ -20,7 +22,14 @@ import {
   saveWallpaper,
 } from '../db/database';
 import { userMessage } from '../domain/errors';
+import { saveTextFile } from '../platform/saveFile';
 import { getLocalDate } from '../utils/dateHelpers';
+import StatementModal from './StatementModal';
+// Versión de la app: la misma que usa el APK (sale de package.json).
+import { version as APP_VERSION } from '../../package.json';
+
+// Dentro de la APK no tiene sentido ofrecer "instalar la app" desde Chrome.
+const IS_NATIVE_APP = Capacitor.isNativePlatform();
 
 // Paleta de colores disponibles para personalizar el tema.
 const THEME_COLOR_PALETTE = [
@@ -93,10 +102,11 @@ const downscaleWallpaper = async (file) => {
   }
 };
 
-// Pantalla de ajustes: tema, fondo de pantalla, respaldo de datos y zona de peligro.
-export default function Settings() {
+// Pantalla de ajustes: tema, fondo de pantalla, extractos, respaldo de datos y zona de peligro.
+export default function Settings({ accounts = [], categories = [], transactions = [] }) {
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [showStatement, setShowStatement] = useState(false);
   // Estado declarado en el original pero nunca leído ni actualizado (se conserva por fidelidad).
   const [_unusedFlag, _setUnusedFlag] = useState(false);
   const [theme, setTheme] = useState({
@@ -217,17 +227,14 @@ export default function Settings() {
   const handleExport = async () => {
     setIsExporting(true);
     try {
-      const json = await exportData();
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `finanzas-backup-${getLocalDate()}.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      alert('Backup exportado correctamente');
+      const outcome = await saveTextFile({
+        fileName: `finanzas-backup-${getLocalDate()}.json`,
+        text: await exportData(),
+        mimeType: 'application/json',
+        shareTitle: 'Guardar o enviar el backup',
+      });
+      // En la app, el menú de compartir de Android ya es la confirmación.
+      if (outcome === 'downloaded') alert('Backup exportado correctamente');
     } catch (error) {
       console.error('Error:', error);
       alert(userMessage(error, 'Error al exportar'));
@@ -515,6 +522,23 @@ export default function Settings() {
         </div>
       </div>
 
+      {/* Extractos */}
+      <div>
+        <p className="text-white text-xs font-semibold mb-2 uppercase tracking-wider">Extractos</p>
+        <div className="card">
+          <button onClick={() => setShowStatement(true)} className="w-full p-4 flex items-center gap-4 text-left">
+            <div className="w-11 h-11 bg-[#8b5cf6]/20 rounded-xl flex items-center justify-center">
+              <FileText size={20} className="text-[#8b5cf6]" />
+            </div>
+            <div className="flex-1">
+              <p className="text-white font-medium">Descarga de extracto</p>
+              <p className="text-[#666] text-xs">PDF por período y cuenta</p>
+            </div>
+            <ChevronRight size={18} className="text-[#444]" />
+          </button>
+        </div>
+      </div>
+
       {/* Respaldo de datos */}
       <div>
         <p className="text-white text-xs font-semibold mb-2 uppercase tracking-wider">Respaldo de Datos</p>
@@ -529,7 +553,7 @@ export default function Settings() {
             </div>
             <div className="flex-1">
               <p className="text-white font-medium">Exportar Backup</p>
-              <p className="text-[#666] text-xs">Descarga todos tus datos</p>
+              <p className="text-[#666] text-xs">Guarda una copia de todos tus datos</p>
             </div>
             {isExporting ? (
               <div className="w-5 h-5 border-2 border-[#00d09c]/30 border-t-[#00d09c] rounded-full animate-spin" />
@@ -558,7 +582,7 @@ export default function Settings() {
         </div>
         {/* Fuera de la tarjeta: divide-y le pone borde inferior a todo hijo que no sea
             el último, y con el input oculto al final "Importar" quedaba con una línea suelta. */}
-        <input ref={importInputRef} type="file" accept=".json" onChange={handleImport} className="hidden" />
+        <input ref={importInputRef} type="file" accept=".json,application/json" onChange={handleImport} className="hidden" />
       </div>
 
       {/* Zona de peligro */}
@@ -584,6 +608,10 @@ export default function Settings() {
         <div className="card p-4 space-y-4">
           <div className="flex justify-between items-center">
             <span className="text-[#666] text-sm">Versión</span>
+            <span className="text-white font-medium">{APP_VERSION}</span>
+          </div>
+          <div className="flex justify-between items-center">
+            <span className="text-[#666] text-sm">Formato de datos</span>
             <span className="text-white font-medium">{EXPORT_VERSION}</span>
           </div>
           <div className="flex justify-between items-center">
@@ -597,20 +625,22 @@ export default function Settings() {
         </div>
       </div>
 
-      {/* Instalar app */}
-      <div className="card p-4">
-        <div className="flex items-start gap-4">
-          <div className="w-11 h-11 bg-[#8b5cf6]/20 rounded-xl flex items-center justify-center shrink-0">
-            <Smartphone size={20} className="text-[#8b5cf6]" />
-          </div>
-          <div>
-            <p className="text-white font-medium mb-1">Instalar App</p>
-            <p className="text-[#666] text-xs leading-relaxed">
-              {'Abrí el menú de Chrome (⋮) y seleccioná "Instalar app" o "Añadir a pantalla de inicio".'}
-            </p>
+      {/* Instalar app: solo en el navegador; la APK ya es una app instalada */}
+      {!IS_NATIVE_APP && (
+        <div className="card p-4">
+          <div className="flex items-start gap-4">
+            <div className="w-11 h-11 bg-[#8b5cf6]/20 rounded-xl flex items-center justify-center shrink-0">
+              <Smartphone size={20} className="text-[#8b5cf6]" />
+            </div>
+            <div>
+              <p className="text-white font-medium mb-1">Instalar App</p>
+              <p className="text-[#666] text-xs leading-relaxed">
+                {'Abrí el menú de Chrome (⋮) y seleccioná "Instalar app" o "Añadir a pantalla de inicio".'}
+              </p>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       <div className="bg-[#8b5cf6]/10 border border-[#8b5cf6]/20 rounded-xl p-4">
         <p className="text-[#8b5cf6] text-sm">
@@ -618,6 +648,16 @@ export default function Settings() {
           {' Exportá un backup regularmente para no perder tus datos. Todo se guarda localmente en tu dispositivo.'}
         </p>
       </div>
+
+      {showStatement && (
+        <StatementModal
+          accounts={accounts}
+          categories={categories}
+          transactions={transactions}
+          wallpaper={wallpaper}
+          onClose={() => setShowStatement(false)}
+        />
+      )}
     </div>
   );
 }
