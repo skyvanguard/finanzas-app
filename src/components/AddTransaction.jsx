@@ -13,6 +13,7 @@ import {
   formatMoney,
   parseAmountInput,
 } from '../domain/money';
+import { useBackClose } from '../navigation/useBackClose';
 import { getLocalDate } from '../utils/dateHelpers';
 import { FormModal } from './FormModal';
 
@@ -56,6 +57,8 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
   const [date, setDate] = useState(getLocalDate());
   const [isSaving, setIsSaving] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
+  // El selector de categoría es una capa propia: Atrás lo cierra sin cerrar el modal.
+  useBackClose(showCategoryPicker, () => setShowCategoryPicker(false));
 
   const filteredCategories = categories.filter((category) => category.type === type);
   const selectedCategory = categories.find((category) => category.id === parseInt(categoryId));

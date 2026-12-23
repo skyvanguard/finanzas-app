@@ -3,6 +3,8 @@ import { Plus } from 'lucide-react';
 import { FinancesProvider } from './context/FinancesContext';
 import { useFinances } from './context/useFinances';
 import { getWallpaper } from './db/database';
+import { ROOT_VIEW } from './navigation/backStack';
+import { useBackNavigation } from './navigation/useBackNavigation';
 import Dashboard from './components/Dashboard';
 import Transactions from './components/Transactions';
 import Accounts from './components/Accounts';
@@ -15,8 +17,11 @@ import Navigation from './components/Navigation';
 // Contenido principal: fondo de pantalla, vista activa, botón flotante y navegación.
 function AppContent() {
   const { isLoading, accounts, categories, loans, transactions, refresh } = useFinances();
-  const [currentView, setCurrentView] = useState('dashboard');
+  const [currentView, setCurrentView] = useState(ROOT_VIEW);
   const [showAddTransaction, setShowAddTransaction] = useState(false);
+  // Botón Atrás (Android y navegador): cierra la capa de más arriba, si no vuelve
+  // a Inicio, y en Inicio sale de la app.
+  useBackNavigation(currentView, setCurrentView);
   const [wallpaper, setWallpaper] = useState({ image: null, brightness: 50 });
   // Visibilidad de saldos, independiente por vista.
   const [visibleBalances, setVisibleBalances] = useState({

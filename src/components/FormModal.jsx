@@ -1,8 +1,12 @@
 import { ArrowLeft, X } from 'lucide-react';
+import { useBackClose } from '../navigation/useBackClose';
 
 // Modal a pantalla completa con encabezado fijo y contenido desplazable.
 // Con `showBackArrow` el botón de cerrar es una flecha a la izquierda en lugar de la X.
+// Mientras está abierto, el botón Atrás (Android o navegador) lo cierra con `onClose`.
 export function FormModal({ isOpen, onClose, title, children, showBackArrow = false }) {
+  useBackClose(isOpen, onClose);
+
   if (!isOpen) return null;
 
   return (
