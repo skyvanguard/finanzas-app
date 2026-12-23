@@ -32,3 +32,18 @@ public/backup-data.json
 
 # Reportes de cobertura
 coverage/
+
+# Build web para la APK (se copia dentro de android/ con cap sync)
+dist-android
+
+# Firma y binarios de Android: nunca al repositorio
+*.jks
+*.keystore
+keystore.properties
+*.apk
+*.aab
+
+# Otros formatos de llave y extractos generados: nunca al repositorio
+*.p12
+*.pfx
+extracto-*.pdf

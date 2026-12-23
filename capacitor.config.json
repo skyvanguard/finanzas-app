@@ -1,0 +1,13 @@
+{
+  "appId": "com.skyvanguard.finanzas",
+  "appName": "Finanzas",
+  "webDir": "dist-android",
+  "android": {
+    "backgroundColor": "#121212"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK"
+    }
+  }
+}
