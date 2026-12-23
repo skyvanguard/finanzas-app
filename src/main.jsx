@@ -1,7 +1,15 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+// Tipografía Inter empaquetada con la app: no se baja de internet, así se ve
+// igual sin conexión y la app no hace pedidos a terceros.
+import '@fontsource-variable/inter/wght.css';
 import './index.css';
 import App from './App';
+import { clearExportedFiles } from './platform/saveFile';
+
+// Un backup o extracto exportado solo tiene que vivir hasta que la otra app lo
+// lee: al arrancar se borran los exportados de más de una hora.
+clearExportedFiles().catch((error) => console.error('No se pudieron borrar los archivos exportados:', error));
 
 // Overrides globales inyectados en tiempo de ejecución: vuelven translúcidos los
 // fondos y bordes oscuros de Tailwind para que se vea el fondo de pantalla, y
