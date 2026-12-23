@@ -4,6 +4,7 @@
 import { BusinessRuleError } from './errors';
 import { accountIdsOf } from './ledger';
 import { currencyOf, isCurrency } from './money';
+import { safeHexColor } from '../utils/safeColor';
 
 export const DATA_STORES = ['accounts', 'categories', 'transactions', 'loans', 'incomes'];
 export const SETTINGS_STORE = 'settings';
@@ -37,6 +38,51 @@ const assertCurrenciesMatchAccounts = ({ accounts, transactions }) => {
   }
 };
 
+// Los colores terminan en estilos (fondos, variables CSS). Si un archivo trae
+// algo que no es #rrggbb -por ejemplo una url(...), que el navegador saldría a
+// pedir- se reemplaza acá, en la entrada, para que nunca llegue a la pantalla.
+const FALLBACK_COLOR = '#8b5cf6';
+const THEME_KEY = 'theme';
+
+const withSafeColor = (record) =>
+  'color' in record ? { ...record, color: safeHexColor(record.color, FALLBACK_COLOR) } : record;
+
+const withSafeAccountColors = (account) => {
+  const safe = withSafeColor(account);
+  if (!Array.isArray(account.subaccounts)) return safe;
+  return { ...safe, subaccounts: account.subaccounts.map((sub) => (isRecord(sub) ? withSafeColor(sub) : sub)) };
+};
+
+// El fondo de pantalla se usa como src de una imagen y su brillo dentro de un
+// estilo. Solo se acepta una imagen incrustada (data:image/...), nunca una
+// dirección que el navegador saldría a pedir, y un brillo numérico acotado.
+const WALLPAPER_KEY = 'wallpaper';
+const EMBEDDED_IMAGE = /^data:image\//;
+const BRIGHTNESS = { min: 10, max: 100, fallback: 50 };
+
+const safeBrightness = (value) =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(BRIGHTNESS.max, Math.max(BRIGHTNESS.min, value))
+    : BRIGHTNESS.fallback;
+
+const withSafeWallpaper = (setting) => {
+  if (setting.key !== WALLPAPER_KEY) return setting;
+  const { image, brightness } = isRecord(setting.value) ? setting.value : {};
+  return {
+    ...setting,
+    value: {
+      image: typeof image === 'string' && EMBEDDED_IMAGE.test(image) ? image : null,
+      brightness: safeBrightness(brightness),
+    },
+  };
+};
+
+const withSafeThemeColors = (setting) => {
+  if (setting.key !== THEME_KEY || !isRecord(setting.value)) return setting;
+  const colors = Object.entries(setting.value).map(([name, color]) => [name, safeHexColor(color, FALLBACK_COLOR)]);
+  return { ...setting, value: Object.fromEntries(colors) };
+};
+
 /**
  * Devuelve el backup con todas las listas presentes (vacías si faltan) o lanza
  * un error que explica qué está mal.
@@ -60,5 +106,10 @@ export const parseBackup = (data) => {
   if (!settings.every((setting) => typeof setting.key === 'string')) {
     throw new BusinessRuleError('El backup no es válido: hay ajustes sin "key"');
   }
-  return { ...backup, settings };
+  return {
+    ...backup,
+    accounts: backup.accounts.map(withSafeAccountColors),
+    categories: backup.categories.map(withSafeColor),
+    settings: settings.map(withSafeThemeColors).map(withSafeWallpaper),
+  };
 };
