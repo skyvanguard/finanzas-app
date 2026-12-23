@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyTransaction, accountIdsOf, nextSubaccountId, APPLY, REVERT } from './ledger';
+import { applyTransaction, accountIdsOf, minNewAccountId, nextSubaccountId, APPLY, REVERT } from './ledger';
 import { parseBackup } from './backup';
 
 const bank = { id: 1, balance: 1000, subaccounts: [{ id: 1, allocated: 300 }, { id: 2, allocated: 200 }] };
@@ -63,6 +63,23 @@ describe('nextSubaccountId', () => {
       { type: 'transfer', fromAccountId: 2, fromSubaccountId: 9, toAccountId: 1, toSubaccountId: 5 },
     ];
     expect(nextSubaccountId(bank, transactions)).toBe(8);
+  });
+});
+
+describe('minNewAccountId', () => {
+  it('sin movimientos ni préstamos cualquier id sirve', () => {
+    expect(minNewAccountId([], [])).toBe(1);
+  });
+
+  it('queda por encima de toda cuenta que todavía usen movimientos o préstamos', () => {
+    const transactions = [
+      { type: 'expense', accountId: 4 },
+      { type: 'transfer', fromAccountId: 2, toAccountId: 9 },
+      { type: 'income', accountId: null },
+    ];
+
+    expect(minNewAccountId(transactions, [])).toBe(10);
+    expect(minNewAccountId(transactions, [{ accountId: 12 }, { accountId: undefined }])).toBe(13);
   });
 });
 

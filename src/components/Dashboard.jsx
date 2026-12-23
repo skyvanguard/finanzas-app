@@ -11,7 +11,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import { getMonthlyStats } from '../db/database';
-import { getAccountName, getCategoryName } from '../utils/dataHelpers';
+import { FROM_SIDE, TO_SIDE, displayAccountName } from '../domain/accountNames';
+import { getCategoryName } from '../utils/dataHelpers';
 import { formatDate, getCurrentMonthName, getDaysUntil } from '../utils/dateHelpers';
 import {
   CURRENCY_CODES,
@@ -289,7 +290,7 @@ export default function Dashboard({
                     </p>
                     <p className="text-[#666] text-xs">
                       {isTransfer
-                        ? `${getAccountName(accounts, transaction.fromAccountId)} → ${getAccountName(accounts, transaction.toAccountId)}`
+                        ? `${displayAccountName(transaction, accounts, FROM_SIDE)} → ${displayAccountName(transaction, accounts, TO_SIDE)}`
                         : formatDate(transaction.date)}
                     </p>
                   </div>

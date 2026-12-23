@@ -1,6 +1,15 @@
 import { openDB } from 'idb';
 import { getLocalDateTime } from '../utils/dateHelpers';
-import { APPLY, REVERT, accountIdsOf, applyTransaction, nextSubaccountId } from '../domain/ledger';
+import {
+  APPLY,
+  REVERT,
+  accountIdsOf,
+  applyTransaction,
+  minNewAccountId,
+  nextSubaccountId,
+  postingsFor,
+} from '../domain/ledger';
+import { NAMES_BACKFILLED_KEY, stampAccountNames, withAccountNames } from '../domain/accountNames';
 import { DATA_STORES, SETTINGS_STORE, parseBackup } from '../domain/backup';
 import { DEFAULT_CURRENCY, currencyOf, isCurrency } from '../domain/money';
 import { BusinessRuleError } from '../domain/errors';
@@ -13,6 +22,7 @@ export const EXPORT_VERSION = '1.2.0';
 
 const ALL_STORES = [...DATA_STORES, SETTINGS_STORE];
 const LEDGER_STORES = ['transactions', 'accounts'];
+const NAMES_STORES = [...LEDGER_STORES, SETTINGS_STORE];
 const ACCOUNT_NOT_FOUND = 'Cuenta no encontrada';
 const DIFFERENT_CURRENCY = 'Las cuentas deben ser de la misma moneda';
 
@@ -111,6 +121,43 @@ const addRecords = async (tx, records) => {
 };
 
 // ---------------------------------------------------------------------------
+// Nombres de cuenta guardados en los movimientos
+// ---------------------------------------------------------------------------
+
+// Escribe los nombres actuales de `accounts` (y de sus subcuentas) en los
+// movimientos que las usan, y guarda solo los que cambian. `isAffected` limita
+// a qué movimientos; con `onlyMissing` no se pisan los nombres ya guardados.
+const stampNames = async (tx, accounts, { onlyMissing = false, isAffected = () => true } = {}) => {
+  const accountsById = new Map(accounts.map((account) => [account.id, account]));
+  const store = tx.objectStore('transactions');
+  for (const transaction of await store.getAll()) {
+    if (!isAffected(transaction)) continue;
+    const stamped = stampAccountNames(transaction, accountsById, { onlyMissing });
+    if (stamped !== transaction) await store.put(stamped);
+  }
+};
+
+// Carga única dentro de `tx` (cuentas, movimientos y ajustes): completa los
+// nombres que faltan de las cuentas que existen y deja la marca. Con la marca
+// puesta no hace nada.
+const backfillNamesIn = async (tx) => {
+  const settings = tx.objectStore(SETTINGS_STORE);
+  if ((await settings.get(NAMES_BACKFILLED_KEY))?.value) return;
+  await stampNames(tx, await tx.objectStore('accounts').getAll(), { onlyMissing: true });
+  await settings.put({ key: NAMES_BACKFILLED_KEY, value: true });
+};
+
+// Los movimientos de antes de que la app guardara nombres no los tienen. Esto
+// los completa una sola vez, sin tocar los que ya están guardados; los de
+// cuentas ya borradas quedan como estén. Se puede llamar en cada arranque.
+export const backfillAccountNames = async () => {
+  const db = await getDB();
+  const backfilled = await db.get(SETTINGS_STORE, NAMES_BACKFILLED_KEY);
+  if (backfilled?.value) return;
+  await runInTransaction(NAMES_STORES, backfillNamesIn);
+};
+
+// ---------------------------------------------------------------------------
 // Siembra inicial, importar y exportar
 // ---------------------------------------------------------------------------
 
@@ -135,13 +182,16 @@ export const seedInitialData = async (db) => {
   await seedEmptyDatabase(parseBackup({ accounts: DEFAULT_ACCOUNTS, categories: DEFAULT_CATEGORIES }));
 };
 
-// Reemplaza todos los datos y ajustes en una sola transacción.
+// Reemplaza todos los datos y ajustes en una sola transacción. Los movimientos
+// se guardan como vienen, con los nombres que traigan; si el backup no trae la
+// marca de la carga única de nombres, se completa ahí mismo.
 const replaceAllData = (backup) =>
   runInTransaction(ALL_STORES, async (tx) => {
     for (const store of ALL_STORES) await tx.objectStore(store).clear();
     await addRecords(tx, backup);
     for (const setting of backup.settings) await tx.objectStore(SETTINGS_STORE).put(setting);
     await markInitialized(tx);
+    await backfillNamesIn(tx);
   });
 
 // Reemplaza TODOS los datos y ajustes por los del JSON recibido. Valida el
@@ -182,10 +232,23 @@ export const getAccounts = async () => {
 };
 
 // La moneda se elige al crear la cuenta (PYG por defecto) y no cambia después.
+// El id nunca repite el de una cuenta borrada que todavía usen movimientos o
+// préstamos: la cuenta nueva heredaría ese historial y su nombre pisaría el
+// guardado. IndexedDB puede proponer uno así en una base recién importada,
+// porque solo cuenta los ids de las cuentas que quedan.
 export const addAccount = async (account) => {
   const currency = currencyOrDefault(account.currency);
-  const db = await getDB();
-  return db.add('accounts', { ...account, currency, balance: account.balance || 0, createdAt: getLocalDateTime() });
+  const record = { ...account, currency, balance: account.balance || 0, createdAt: getLocalDateTime() };
+  return runInTransaction([...LEDGER_STORES, 'loans'], async (tx) => {
+    const accounts = tx.objectStore('accounts');
+    const id = await accounts.add(record);
+    const transactions = await tx.objectStore('transactions').getAll();
+    const loans = await tx.objectStore('loans').getAll();
+    const minId = minNewAccountId(transactions, loans);
+    if (id >= minId) return id;
+    await accounts.delete(id);
+    return accounts.add({ ...record, id: minId });
+  });
 };
 
 // Lee, cambia y guarda una cuenta en la misma transacción, para no pisar un
@@ -233,18 +296,31 @@ export const updateSubaccount = async (accountId, subaccountId, updates) =>
     return { account: { ...account, subaccounts }, result: updated };
   })) ?? null;
 
-export const deleteSubaccount = async (accountId, subaccountId) => {
-  await modifyAccount(accountId, (account) => {
-    if (!account.subaccounts) return { account: null, result: undefined };
+// Borra la subcuenta. Los movimientos que la usan quedan como historial: en la
+// misma operación se les escribe su nombre actual, para que se sigan leyendo.
+export const deleteSubaccount = (accountId, subaccountId) =>
+  runInTransaction(LEDGER_STORES, async (tx) => {
+    const accounts = tx.objectStore('accounts');
+    const account = await accounts.get(accountId);
+    if (!account?.subaccounts) return;
+    const usesSubaccount = (transaction) =>
+      postingsFor(transaction).some(
+        (posting) => posting.accountId === accountId && posting.subaccountId === subaccountId,
+      );
+    await stampNames(tx, [account], { isAffected: usesSubaccount });
     const subaccounts = account.subaccounts.filter((sub) => sub.id !== subaccountId);
-    return { account: { ...account, subaccounts }, result: undefined };
+    await accounts.put({ ...account, subaccounts });
   });
-};
 
-export const deleteAccount = async (id) => {
-  const db = await getDB();
-  await db.delete('accounts', id);
-};
+// Borra la cuenta. Sus movimientos quedan como historial: en la misma operación
+// se les escribe el nombre actual de la cuenta y de sus subcuentas.
+export const deleteAccount = (id) =>
+  runInTransaction(LEDGER_STORES, async (tx) => {
+    const accounts = tx.objectStore('accounts');
+    const account = await accounts.get(id);
+    if (account) await stampNames(tx, [account]);
+    await accounts.delete(id);
+  });
 
 // ---------------------------------------------------------------------------
 // Categorías
@@ -317,13 +393,15 @@ const saveAccounts = async (tx, accounts) => {
 };
 
 // Guarda un ingreso o gasto y aplica el monto a la cuenta y a la subcuenta.
-// La moneda del movimiento es siempre la de su cuenta.
+// La moneda del movimiento es siempre la de su cuenta, y guarda el nombre que
+// la cuenta y la subcuenta tienen en ese momento.
 export const addTransaction = (transaction) =>
   runInTransaction(LEDGER_STORES, async (tx) => {
     const accounts = await loadAccounts(tx, [transaction]);
     requireAccounts(accounts, transaction);
     const currency = sharedCurrency(accounts, transaction);
-    const id = await tx.objectStore('transactions').add({ ...transaction, currency, createdAt: getLocalDateTime() });
+    const record = withAccountNames({ ...transaction, currency, createdAt: getLocalDateTime() }, accounts);
+    const id = await tx.objectStore('transactions').add(record);
     await saveAccounts(tx, applyTransaction(accounts, transaction, APPLY));
     return id;
   });
@@ -360,19 +438,21 @@ export const deleteTransaction = (id) =>
 // Revierte la versión guardada, aplica la editada ({ ...guardada, ...updates })
 // y guarda el movimiento, todo junto. Si la edición lo pasa a otra cuenta, esa
 // cuenta tiene que existir y ser de la misma moneda; la cuenta original puede
-// estar borrada (historial).
+// estar borrada (historial). Los nombres guardados se vuelven a leer de las
+// cuentas que existen; los de cuentas o subcuentas borradas se conservan.
 export const updateTransaction = (id, updates) =>
   runInTransaction(LEDGER_STORES, async (tx) => {
     const transactions = tx.objectStore('transactions');
     const previous = await transactions.get(id);
     if (!previous) return null;
     const currency = currencyOf(previous);
-    const updated = { ...previous, ...updates, id: previous.id, currency };
-    const accounts = await loadAccounts(tx, [previous, updated]);
+    const edited = { ...previous, ...updates, id: previous.id, currency };
+    const accounts = await loadAccounts(tx, [previous, edited]);
     const previousIds = accountIdsOf(previous);
-    const newIds = accountIdsOf(updated).filter((accountId) => !previousIds.includes(accountId));
+    const newIds = accountIdsOf(edited).filter((accountId) => !previousIds.includes(accountId));
     if (!newIds.every((accountId) => accounts.has(accountId))) throw new BusinessRuleError(ACCOUNT_NOT_FOUND);
-    if (sharedCurrency(accounts, updated, currency) !== currency) throw new BusinessRuleError(DIFFERENT_CURRENCY);
+    if (sharedCurrency(accounts, edited, currency) !== currency) throw new BusinessRuleError(DIFFERENT_CURRENCY);
+    const updated = withAccountNames(edited, accounts, previous);
     const reverted = applyTransaction(accounts, previous, REVERT);
     await saveAccounts(tx, applyTransaction(reverted, updated, APPLY));
     await transactions.put(updated);
@@ -380,7 +460,7 @@ export const updateTransaction = (id, updates) =>
   });
 
 // Transferencia entre dos cuentas distintas (opcionalmente entre subcuentas).
-// Devuelve el id del movimiento creado.
+// Guarda los nombres de origen y destino. Devuelve el id del movimiento creado.
 export const addTransfer = (transfer) =>
   runInTransaction(LEDGER_STORES, async (tx) => {
     const store = tx.objectStore('accounts');
@@ -390,23 +470,26 @@ export const addTransfer = (transfer) =>
     if (transfer.fromAccountId === transfer.toAccountId) throw new BusinessRuleError('Las cuentas deben ser diferentes');
     if (currencyOf(fromAccount) !== currencyOf(toAccount)) throw new BusinessRuleError(DIFFERENT_CURRENCY);
 
-    const record = {
-      type: 'transfer',
-      amount: transfer.amount,
-      currency: currencyOf(fromAccount),
-      description: transfer.description || `Transferencia a ${toAccount.name}`,
-      fromAccountId: transfer.fromAccountId,
-      toAccountId: transfer.toAccountId,
-      fromSubaccountId: transfer.fromSubaccountId || null,
-      toSubaccountId: transfer.toSubaccountId || null,
-      date: transfer.date,
-      createdAt: getLocalDateTime(),
-    };
-    const id = await tx.objectStore('transactions').add(record);
     const accounts = new Map([
       [transfer.fromAccountId, fromAccount],
       [transfer.toAccountId, toAccount],
     ]);
+    const record = withAccountNames(
+      {
+        type: 'transfer',
+        amount: transfer.amount,
+        currency: currencyOf(fromAccount),
+        description: transfer.description || `Transferencia a ${toAccount.name}`,
+        fromAccountId: transfer.fromAccountId,
+        toAccountId: transfer.toAccountId,
+        fromSubaccountId: transfer.fromSubaccountId || null,
+        toSubaccountId: transfer.toSubaccountId || null,
+        date: transfer.date,
+        createdAt: getLocalDateTime(),
+      },
+      accounts,
+    );
+    const id = await tx.objectStore('transactions').add(record);
     await saveAccounts(tx, applyTransaction(accounts, record, APPLY));
     return id;
   });
@@ -472,7 +555,8 @@ export const payLoanInstallment = (loanId, { accountId, subaccountId = null, dat
     if (sharedCurrency(accounts, payment) !== currency) {
       throw new BusinessRuleError('La cuenta debe ser de la misma moneda que el préstamo');
     }
-    const id = await tx.objectStore('transactions').add({ ...payment, createdAt: getLocalDateTime() });
+    const record = withAccountNames({ ...payment, createdAt: getLocalDateTime() }, accounts);
+    const id = await tx.objectStore('transactions').add(record);
     await saveAccounts(tx, applyTransaction(accounts, payment, APPLY));
     await loans.put({ ...loan, paidInstallments: loan.paidInstallments + 1 });
     return id;

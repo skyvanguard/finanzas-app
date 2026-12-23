@@ -12,6 +12,13 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { deleteTransaction, getTransactions, updateTransaction } from '../db/database';
+import {
+  FROM_SIDE,
+  TO_SIDE,
+  accountOptionLabel,
+  displayAccountName,
+  displaySubaccountName,
+} from '../domain/accountNames';
 import { userMessage } from '../domain/errors';
 import {
   DEFAULT_CURRENCY,
@@ -24,7 +31,7 @@ import {
   formatListAmount,
   parseAmountInput,
 } from '../domain/money';
-import { getAccountName, getCategoryById, groupByDate } from '../utils/dataHelpers';
+import { getCategoryById, groupByDate } from '../utils/dataHelpers';
 import { FormModal } from './FormModal';
 
 // Movimientos del mes de `date`, del más reciente al más antiguo.
@@ -167,14 +174,6 @@ export default function Transactions({ accounts, categories, transactions: appTr
     }
   };
 
-  const getSubaccountName = (transaction) => {
-    if (!transaction.subaccountId) return null;
-    const account = accounts.find((acc) => acc.id === transaction.accountId);
-    return (
-      (account?.subaccounts && account.subaccounts.find((sub) => sub.id === transaction.subaccountId)?.name) || null
-    );
-  };
-
   const handleEdit = (transaction) => {
     setEditingTransaction(transaction);
   };
@@ -255,7 +254,8 @@ export default function Transactions({ accounts, categories, transactions: appTr
                 {groupedTransactions[date].map((transaction) => {
                   const category = getCategoryById(categories, transaction.categoryId);
                   const isTransfer = transaction.type === 'transfer';
-                  const subaccountName = getSubaccountName(transaction);
+                  // Nombres actuales; si la cuenta o la subcuenta se borró, los guardados en el movimiento.
+                  const subaccountName = displaySubaccountName(transaction, accounts);
                   return (
                     <div key={transaction.id} className="p-3">
                       <div className="flex items-start gap-3">
@@ -274,11 +274,11 @@ export default function Transactions({ accounts, categories, transactions: appTr
                           <p className="text-[#555] text-xs truncate">
                             {isTransfer ? (
                               <>
-                                {getAccountName(accounts, transaction.fromAccountId)} → {getAccountName(accounts, transaction.toAccountId)}
+                                {displayAccountName(transaction, accounts, FROM_SIDE)} → {displayAccountName(transaction, accounts, TO_SIDE)}
                               </>
                             ) : (
                               <>
-                                {getAccountName(accounts, transaction.accountId)}
+                                {displayAccountName(transaction, accounts)}
                                 {subaccountName && ` › ${subaccountName}`}
                                 {category && ` • ${category.name}`}
                               </>
@@ -329,17 +329,17 @@ export default function Transactions({ accounts, categories, transactions: appTr
   );
 }
 
-const DELETED_ACCOUNT_LABEL = 'Cuenta eliminada';
-
 // Opción deshabilitada para la cuenta actual cuando no está entre las opciones
 // (casi siempre porque se borró): así el select muestra la cuenta real del
 // movimiento y no la primera de la lista. Si no se toca, se guarda esa misma cuenta.
-function CurrentAccountOption({ accounts, options, value }) {
+// Una cuenta borrada se muestra con el nombre guardado en el movimiento:
+// "Nombre (eliminada)", o "Cuenta eliminada" si no hay nombre guardado.
+function CurrentAccountOption({ transaction, accounts, options, value }) {
   const id = Number(value);
   if (!value || options.some((account) => account.id === id)) return null;
   return (
     <option value={value} disabled>
-      {getAccountName(accounts, id) || DELETED_ACCOUNT_LABEL}
+      {accountOptionLabel(transaction, accounts, id)}
     </option>
   );
 }
@@ -386,11 +386,14 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
   // El destino de una transferencia nunca puede ser el origen.
   const toAccountOptions = currencyAccounts.filter((account) => account.id !== Number(fromAccountId));
 
-  // Cambia el tipo y descarta la subdivisión. La categoría se descarta si no es del
-  // tipo nuevo (las transferencias no tienen categoría).
+  // Cambia el tipo y descarta la subdivisión elegida. Una subdivisión que ya no se
+  // puede volver a elegir (se borró, o se borró su cuenta) se conserva: es parte del
+  // historial. La categoría se descarta si no es del tipo nuevo (las transferencias
+  // no tienen categoría).
   const handleTypeChange = (newType) => {
     setType(newType);
-    setSubaccountId('');
+    const isSubaccountSelectable = subaccounts.some((sub) => sub.id === Number(subaccountId));
+    if (isSubaccountSelectable) setSubaccountId('');
     const category = categories.find((item) => item.id === Number(categoryId));
     if (category && category.type !== newType) setCategoryId('');
   };
@@ -516,7 +519,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
                 onChange={(e) => handleFromAccountChange(e.target.value)}
                 className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
               >
-                <CurrentAccountOption accounts={accounts} options={currencyAccounts} value={fromAccountId} />
+                <CurrentAccountOption transaction={transaction} accounts={accounts} options={currencyAccounts} value={fromAccountId} />
                 {currencyAccounts.map((account) => (
                   <option key={account.id} value={account.id}>
                     {account.name}
@@ -531,7 +534,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
                 onChange={(e) => setToAccountId(e.target.value)}
                 className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
               >
-                <CurrentAccountOption accounts={accounts} options={toAccountOptions} value={toAccountId} />
+                <CurrentAccountOption transaction={transaction} accounts={accounts} options={toAccountOptions} value={toAccountId} />
                 {toAccountOptions.map((account) => (
                   <option key={account.id} value={account.id}>
                     {account.name}
@@ -549,7 +552,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
                 onChange={(e) => handleAccountChange(e.target.value)}
                 className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
               >
-                <CurrentAccountOption accounts={accounts} options={currencyAccounts} value={accountId} />
+                <CurrentAccountOption transaction={transaction} accounts={accounts} options={currencyAccounts} value={accountId} />
                 {currencyAccounts.map((account) => (
                   <option key={account.id} value={account.id}>
                     {account.name}

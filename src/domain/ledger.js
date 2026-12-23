@@ -59,6 +59,23 @@ export const applyTransaction = (accountsById, transaction, direction = APPLY) =
 };
 
 /**
+ * Menor id que puede recibir una cuenta nueva: mayor que el de toda cuenta que
+ * todavía usen los movimientos o los préstamos, aunque ya esté borrada. Así una
+ * cuenta nueva nunca hereda el historial de otra ni le pisa el nombre guardado.
+ * @param {object[]} transactions
+ * @param {object[]} loans
+ * @returns {number}
+ */
+export const minNewAccountId = (transactions, loans) => {
+  const referenced = [...transactions.flatMap(accountIdsOf), ...loans.map((loan) => loan.accountId)];
+  const highest = referenced
+    .map(Number)
+    .filter(Number.isFinite)
+    .reduce((max, id) => Math.max(max, id), 0);
+  return highest + 1;
+};
+
+/**
  * Próximo id de subcuenta para la cuenta: mayor que cualquier id vivo y que
  * cualquier id que todavía usen los movimientos, para que una subcuenta nueva
  * nunca herede movimientos de una borrada.

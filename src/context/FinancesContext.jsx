@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FinancesContext } from './useFinances';
 import {
+  backfillAccountNames,
   getAccounts,
   getCategories,
   getLoans,
@@ -9,6 +10,17 @@ import {
   initDB,
   seedInitialData,
 } from '../db/database';
+
+// Completa los nombres de cuenta en los movimientos de versiones anteriores.
+// Si falla, la app arranca igual con los datos como están y lo reintenta en el
+// próximo inicio (la marca de "ya corrió" no llega a guardarse).
+const backfillNamesOrContinue = async () => {
+  try {
+    await backfillAccountNames();
+  } catch (error) {
+    console.error('Error al completar los nombres de cuentas:', error);
+  }
+};
 
 // Carga cuentas, categorías, préstamos y transacciones desde IndexedDB
 // y los expone a toda la app junto con `refresh` para recargarlos.
@@ -48,6 +60,7 @@ export function FinancesProvider({ children }) {
     try {
       const db = await initDB();
       await seedInitialData(db);
+      await backfillNamesOrContinue();
       const theme = await getTheme();
       applyTheme(theme);
       await loadData();
