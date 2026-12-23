@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 o superior: qué datos de la app pueden salir del dispositivo.
+     - Copia en la nube: nada.
+     - Traspaso directo a un teléfono nuevo (lo inicia el usuario al configurarlo,
+       de equipo a equipo): se deja el comportamiento por defecto, que lo incluye,
+       para no perder los datos al cambiar de teléfono. Para impedirlo también,
+       agregar una sección device-transfer con las mismas exclusiones. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </cloud-backup>
+</data-extraction-rules>
