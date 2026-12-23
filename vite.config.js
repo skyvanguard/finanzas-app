@@ -11,7 +11,7 @@ const ANDROID_MODE = 'android'
 
 const pwa = VitePWA({
   registerType: 'autoUpdate',
-  includeAssets: ['icon.webp', 'bg.jpg'],
+  includeAssets: ['icon-192.png', 'bg.jpg'],
   manifest: {
     name: 'Finanzas Personales',
     short_name: 'Finanzas',
@@ -23,12 +23,9 @@ const pwa = VitePWA({
     scope: '/',
     start_url: '/',
     icons: [
-      {
-        src: 'icon.webp',
-        sizes: '192x192 512x512',
-        type: 'image/webp',
-        purpose: 'any maskable'
-      }
+      { src: 'icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
     ]
   },
   workbox: {

@@ -12,6 +12,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "parity": "node scripts/visual-parity.mjs",
+    "icons": "node scripts/generate-icons.mjs",
     "build:android": "vite build --mode android && cap sync android",
     "apk": "npm run build:android && cd android && .\\gradlew.bat assembleRelease"
   },

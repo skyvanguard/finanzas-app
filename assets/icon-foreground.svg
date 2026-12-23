@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <!-- Capa frontal del ícono adaptable de Android (lienzo de 108dp).
+       Todo el dibujo queda dentro del círculo seguro de 66dp, así ninguna
+       máscara del lanzador (círculo, cuadrado redondeado) lo recorta. -->
+  <defs>
+    <linearGradient id="oro" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fde68a"/>
+      <stop offset=".55" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#f59e0b"/>
+    </linearGradient>
+    <filter id="sombra" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#1e0a4a" flood-opacity=".35"/>
+    </filter>
+  </defs>
+  <g transform="translate(54 55) scale(.285)">
+    <!-- Bolsa: boca fruncida, cuerpo y cinta -->
+    <g filter="url(#sombra)">
+      <path fill="#fde68a" d="M-27,-55 C-31,-67 -41,-77 -47,-88 C-35,-83 -25,-92 -12,-86 C-4,-92 4,-92 12,-86 C25,-92 35,-83 47,-88 C41,-77 31,-67 27,-55 Z"/>
+      <path fill="url(#oro)" d="M-26,-47 C-42,-30 -86,4 -86,42 C-86,71 -63,85 -30,85 L30,85 C63,85 86,71 86,42 C86,4 42,-30 26,-47 Z"/>
+      <rect fill="#b45309" x="-31" y="-58" width="62" height="13" rx="6.5"/>
+    </g>
+    <!-- Brillo suave en el costado -->
+    <path fill="none" stroke="#fffbeb" stroke-opacity=".45" stroke-width="7" stroke-linecap="round" d="M-50,-8 C-64,8 -71,26 -70,44"/>
+    <!-- Signo del guaraní (₲) -->
+    <g fill="none" stroke="#4c1d95" stroke-linecap="round" stroke-linejoin="round">
+      <path stroke-width="10.5" d="M16.7,6.1 A26,26 0 1 0 26,26 L3,26"/>
+      <path stroke-width="7.5" d="M0,-12 L0,64"/>
+    </g>
+    <!-- Destellos -->
+    <g fill="#fef3c7">
+      <path transform="translate(-68 -52)" d="M0,-15 Q0,0 15,0 Q0,0 0,15 Q0,0 -15,0 Q0,0 0,-15 Z"/>
+      <path transform="translate(70 -60)" d="M0,-9 Q0,0 9,0 Q0,0 0,9 Q0,0 -9,0 Q0,0 0,-9 Z"/>
+    </g>
+  </g>
+</svg>

@@ -86,3 +86,7 @@ Requiere JDK 21 y el SDK de Android con la plataforma 37.
 La versión de la app sale del campo `version` de `package.json`.
 
 `npm run build:android` compila la interfaz en `dist-android/` y la copia dentro del proyecto Android; sirve para abrir `android/` en Android Studio.
+
+## Ícono
+
+El ícono se dibuja en tres SVG de `assets/` (frente, fondo y versión monocroma para los íconos con tema de Android). `npm run icons` genera a partir de ellos todos los tamaños del ícono y de la pantalla de inicio; necesita Microsoft Edge instalado.
