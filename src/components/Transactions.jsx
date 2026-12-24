@@ -16,11 +16,24 @@ import {
   FROM_SIDE,
   TO_SIDE,
   accountOptionLabel,
+  deletedSubaccountLabel,
   displayAccountName,
   displaySubaccountName,
 } from '../domain/accountNames';
 import { userMessage } from '../domain/errors';
+import { isLoanPayment } from '../domain/loanSchedule';
+import { isPasteEvent } from '../ui/pasteEvent';
 import { alertDialog, confirmDialog } from '../ui/dialogs';
+import {
+  editProblem,
+  editUpdates,
+  fieldsAfterAccountChange,
+  fieldsAfterFromAccountChange,
+  fieldsAfterSubaccountChange,
+  fieldsAfterToAccountChange,
+  fieldsAfterTypeChange,
+  initialEditFields,
+} from '../ui/transactionEdit';
 import {
   DEFAULT_CURRENCY,
   amountInputMode,
@@ -106,8 +119,13 @@ export default function Transactions({ accounts, categories, transactions: appTr
 
   const sortedDates = Object.keys(groupedTransactions).sort((a, b) => new Date(b) - new Date(a));
 
+  // Borrar el pago de una cuota la devuelve al préstamo: se avisa antes.
   const handleDelete = async (id) => {
-    if (!(await confirmDialog('¿Eliminar esta transacción?', { confirmLabel: 'Eliminar', isDanger: true }))) return;
+    const transaction = transactions.find((item) => item.id === id);
+    const question = isLoanPayment(transaction)
+      ? '¿Eliminar este pago? La cuota volverá a quedar pendiente en el préstamo.'
+      : '¿Eliminar esta transacción?';
+    if (!(await confirmDialog(question, { confirmLabel: 'Eliminar', isDanger: true }))) return;
     try {
       await deleteTransaction(id);
       if (onRefresh) onRefresh();
@@ -320,37 +338,35 @@ function CurrentAccountOption({ transaction, accounts, options, value }) {
   );
 }
 
-// Subdivisión de un lado de la transferencia (no se edita en este modal): se
-// conserva solo si la cuenta de ese lado no cambió, porque los ids de subdivisión
-// son de cada cuenta.
-const keptSubaccount = (originalAccountId, originalSubaccountId, newAccountId) =>
-  originalAccountId === newAccountId ? (originalSubaccountId ?? null) : null;
+// Opción para la subdivisión elegida cuando ya no existe en la cuenta: sin ella el
+// selector mostraría "General" mientras el movimiento sigue en la subdivisión
+// borrada, y no se podría pasar a "General" de verdad.
+function CurrentSubaccountOption({ transaction, accountId, subaccounts, value }) {
+  const id = Number(value);
+  if (!value || subaccounts.some((sub) => sub.id === id)) return null;
+  return <option value={value}>{deletedSubaccountLabel(transaction, Number(accountId), id)}</option>;
+}
 
 // Modal "Editar movimiento": arma el objeto de cambios y lo entrega a `onSave`.
 // La moneda del movimiento no cambia: el monto se escribe en esa moneda y solo se
-// ofrecen cuentas de esa moneda (nunca se convierte entre monedas).
+// ofrecen cuentas de esa moneda (nunca se convierte entre monedas). Qué cuenta y
+// qué subdivisión quedan elegidas en cada cambio lo decide `ui/transactionEdit.js`.
 function EditTransactionModal({ transaction, accounts, categories, onClose, onSave }) {
   const currency = currencyOf(transaction);
   const currencyAccounts = useMemo(
     () => accounts.filter((account) => currencyOf(account) === currency),
     [accounts, currency],
   );
-  const [type, setType] = useState(transaction.type);
+  const [fields, setFields] = useState(() => initialEditFields(transaction, currencyAccounts));
+  const { type, accountId, subaccountId, fromAccountId, toAccountId, categoryId } = fields;
   const [amount, setAmount] = useState(amountToInput(transaction.amount, currency));
   // Un monto de 0 ("0", "0,00") no se guarda.
   const hasAmount = parseAmountInput(amount, currency) > 0;
   const [description, setDescription] = useState(transaction.description || '');
-  const [accountId, setAccountId] = useState(transaction.accountId || currencyAccounts[0]?.id);
-  const initialFromAccountId = transaction.fromAccountId || currencyAccounts[0]?.id;
-  const [fromAccountId, setFromAccountId] = useState(initialFromAccountId);
-  // Por defecto el destino es otra cuenta de la moneda; vacío si no hay otra.
-  const [toAccountId, setToAccountId] = useState(
-    () => transaction.toAccountId || currencyAccounts.find((account) => account.id !== initialFromAccountId)?.id || '',
-  );
-  const [categoryId, setCategoryId] = useState(transaction.categoryId || '');
-  const [subaccountId, setSubaccountId] = useState(transaction.subaccountId || '');
   const [date, setDate] = useState(transaction.date || '');
   const [saving, setSaving] = useState(false);
+  // El pago de una cuota sigue siendo un gasto de su préstamo: no cambia de tipo.
+  const isPaymentOfLoan = isLoanPayment(transaction);
 
   const filteredCategories = categories.filter((category) => category.type === type);
   const isTransfer = type === 'transfer';
@@ -362,71 +378,31 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
   // El destino de una transferencia nunca puede ser el origen.
   const toAccountOptions = currencyAccounts.filter((account) => account.id !== Number(fromAccountId));
 
-  // Cambia el tipo y descarta la subdivisión elegida. Una subdivisión que ya no se
-  // puede volver a elegir (se borró, o se borró su cuenta) se conserva: es parte del
-  // historial. La categoría se descarta si no es del tipo nuevo (las transferencias
-  // no tienen categoría).
-  const handleTypeChange = (newType) => {
-    setType(newType);
-    const isSubaccountSelectable = subaccounts.some((sub) => sub.id === Number(subaccountId));
-    if (isSubaccountSelectable) setSubaccountId('');
-    const category = categories.find((item) => item.id === Number(categoryId));
-    if (category && category.type !== newType) setCategoryId('');
-  };
+  const handleTypeChange = (newType) =>
+    setFields((current) => fieldsAfterTypeChange(current, newType, { transaction, currencyAccounts, categories }));
 
-  // Al cambiar de cuenta se descarta la subdivisión elegida.
-  const handleAccountChange = (value) => {
-    setAccountId(value);
-    setSubaccountId('');
-  };
+  const handleAccountChange = (value) => setFields((current) => fieldsAfterAccountChange(current, value));
 
-  // Si el origen nuevo es la cuenta de destino, el destino pasa a la primera otra
-  // cuenta de la moneda (o queda vacío si no hay otra).
-  const handleFromAccountChange = (value) => {
-    setFromAccountId(value);
-    if (Number(value) !== Number(toAccountId)) return;
-    setToAccountId(currencyAccounts.find((account) => account.id !== Number(value))?.id ?? '');
-  };
+  const handleSubaccountChange = (value) => setFields((current) => fieldsAfterSubaccountChange(current, value));
 
-  const buildUpdates = () => {
-    const common = { type, amount: parseAmountInput(amount, currency), description, date };
-    if (isTransfer) {
-      const newFromAccountId = parseInt(fromAccountId);
-      const newToAccountId = parseInt(toAccountId);
-      return {
-        ...common,
-        categoryId: null,
-        subaccountId: null,
-        accountId: null,
-        fromAccountId: newFromAccountId,
-        toAccountId: newToAccountId,
-        fromSubaccountId: keptSubaccount(transaction.fromAccountId, transaction.fromSubaccountId, newFromAccountId),
-        toSubaccountId: keptSubaccount(transaction.toAccountId, transaction.toSubaccountId, newToAccountId),
-      };
-    }
-    return {
-      ...common,
-      categoryId: categoryId ? parseInt(categoryId) : null,
-      subaccountId: subaccountId ? Number(subaccountId) : null,
-      accountId: parseInt(accountId),
-      fromAccountId: null,
-      toAccountId: null,
-      fromSubaccountId: null,
-      toSubaccountId: null,
-    };
-  };
+  const handleFromAccountChange = (value) =>
+    setFields((current) => fieldsAfterFromAccountChange(current, value, currencyAccounts));
+
+  const handleToAccountChange = (value) => setFields((current) => fieldsAfterToAccountChange(current, value));
+
+  const handleCategoryChange = (value) => setFields((current) => ({ ...current, categoryId: value }));
+
+  const buildUpdates = () =>
+    editUpdates(fields, transaction, { amount: parseAmountInput(amount, currency), description, date });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     // Sin fecha el movimiento no aparecería en ningún mes, aunque su plata ya se movió.
     if (!hasAmount || !date) return;
 
-    if (isTransfer && (!fromAccountId || !toAccountId)) {
-      alertDialog('Se necesitan dos cuentas de la misma moneda para transferir');
-      return;
-    }
-    if (isTransfer && Number(fromAccountId) === Number(toAccountId)) {
-      alertDialog('Las cuentas deben ser diferentes');
+    const problem = editProblem(fields);
+    if (problem) {
+      alertDialog(problem);
       return;
     }
 
@@ -444,32 +420,41 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
   return (
     <FormModal isOpen onClose={onClose} title="Editar movimiento">
       <form onSubmit={handleSubmit} className="px-5 py-6 space-y-4">
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => handleTypeChange('expense')}
-            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'expense' ? 'bg-expense text-white' : 'bg-[#262626] text-muted'}`}
-          >
-            <TrendingDown size={18} />
-            Gasto
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTypeChange('income')}
-            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'income' ? 'bg-income text-white' : 'bg-[#262626] text-muted'}`}
-          >
-            <TrendingUp size={18} />
-            Ingreso
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTypeChange('transfer')}
-            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'transfer' ? 'bg-transfer text-white' : 'bg-[#262626] text-muted'}`}
-          >
-            <ArrowLeftRight size={18} />
-            Transf.
-          </button>
-        </div>
+        {isPaymentOfLoan ? (
+          <p className="bg-[#262626] rounded-xl px-4 py-3 text-soft text-sm">
+            Pago de una cuota de préstamo. Si lo eliminas, la cuota vuelve a quedar pendiente.
+          </p>
+        ) : (
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => handleTypeChange('expense')}
+              aria-pressed={type === 'expense'}
+              className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'expense' ? 'bg-expense text-white' : 'bg-[#262626] text-muted'}`}
+            >
+              <TrendingDown size={18} />
+              Gasto
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTypeChange('income')}
+              aria-pressed={type === 'income'}
+              className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'income' ? 'bg-income text-white' : 'bg-[#262626] text-muted'}`}
+            >
+              <TrendingUp size={18} />
+              Ingreso
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTypeChange('transfer')}
+              aria-pressed={type === 'transfer'}
+              className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'transfer' ? 'bg-transfer text-white' : 'bg-[#262626] text-muted'}`}
+            >
+              <ArrowLeftRight size={18} />
+              Transf.
+            </button>
+          </div>
+        )}
 
         <div>
           <label className="text-muted text-sm mb-2 block">Monto</label>
@@ -477,8 +462,8 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
             <input
               type="text"
               inputMode={amountInputMode(currency)}
-              value={formatAmountInput(amount, currency)}
-              onChange={(e) => setAmount(formatAmountInput(e.target.value, currency))}
+              value={amount}
+              onChange={(e) => setAmount(formatAmountInput(e.target.value, currency, { previous: amount, isPaste: isPasteEvent(e) }))}
               className="w-full bg-[#262626] rounded-xl px-4 py-3 text-xl font-bold text-center text-white"
               required
             />
@@ -507,7 +492,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
               <label className="text-muted text-sm mb-2 block">Hacia</label>
               <select
                 value={toAccountId}
-                onChange={(e) => setToAccountId(e.target.value)}
+                onChange={(e) => handleToAccountChange(e.target.value)}
                 className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
               >
                 <CurrentAccountOption transaction={transaction} accounts={accounts} options={toAccountOptions} value={toAccountId} />
@@ -541,10 +526,16 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
                 <label className="text-muted text-sm mb-2 block">Subdivisión</label>
                 <select
                   value={subaccountId}
-                  onChange={(e) => setSubaccountId(e.target.value)}
+                  onChange={(e) => handleSubaccountChange(e.target.value)}
                   className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
                 >
                   <option value="">General (sin subdivisión)</option>
+                  <CurrentSubaccountOption
+                    transaction={transaction}
+                    accountId={accountId}
+                    subaccounts={subaccounts}
+                    value={subaccountId}
+                  />
                   {subaccounts.map((sub) => (
                     <option key={sub.id} value={sub.id}>
                       {sub.name} ({formatAmount(sub.allocated, currency)} {currencyUnit(currency)})
@@ -561,7 +552,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
             <label className="text-muted text-sm mb-2 block">Categoría</label>
             <select
               value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
+              onChange={(e) => handleCategoryChange(e.target.value)}
               className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white appearance-none"
             >
               <option value="">Sin categoría</option>

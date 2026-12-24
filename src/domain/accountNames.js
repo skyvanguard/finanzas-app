@@ -186,6 +186,25 @@ export const displaySubaccountName = (transaction, accounts, side = ACCOUNT_SIDE
  * @param {number} accountId
  * @returns {string}
  */
+const DELETED_SUBACCOUNT_LABEL = 'Subdivisión eliminada';
+
+/**
+ * Texto de la opción que representa, en un selector, a una subdivisión del
+ * movimiento que ya no existe: su nombre guardado seguido de "(eliminada)", o
+ * "Subdivisión eliminada" si no hay nombre guardado.
+ * @param {object} transaction
+ * @param {number} accountId cuenta de la subdivisión (los ids son de cada cuenta)
+ * @param {number} subaccountId
+ * @returns {string}
+ */
+export const deletedSubaccountLabel = (transaction, accountId, subaccountId) => {
+  const side = Object.values(SIDE_FIELDS).find(
+    (fields) => transaction[fields.accountId] === accountId && transaction[fields.subaccountId] === subaccountId,
+  );
+  const stored = side ? transaction[side.subaccountName] : null;
+  return hasName(stored) ? `${stored} ${DELETED_SUFFIX}` : DELETED_SUBACCOUNT_LABEL;
+};
+
 export const accountOptionLabel = (transaction, accounts, accountId) => {
   const account = findAccount(accounts, accountId);
   if (account) return account.name || DELETED_ACCOUNT_LABEL;

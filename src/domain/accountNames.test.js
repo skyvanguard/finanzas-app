@@ -3,6 +3,7 @@ import {
   FROM_SIDE,
   TO_SIDE,
   accountOptionLabel,
+  deletedSubaccountLabel,
   displayAccountName,
   displaySubaccountName,
   stampAccountNames,
@@ -194,6 +195,24 @@ describe('nombres a mostrar', () => {
 
   it('funciona sin lista de cuentas', () => {
     expect(displayAccountName({ type: 'expense', accountId: 1, accountName: 'Cerrada' }, undefined)).toBe('Cerrada');
+  });
+});
+
+describe('deletedSubaccountLabel', () => {
+  it('una subdivisión borrada se muestra con su nombre guardado', () => {
+    const expense = { type: 'expense', accountId: 1, subaccountId: 5, subaccountName: 'Vieja' };
+    const transfer = { type: 'transfer', fromAccountId: 2, toAccountId: 1, toSubaccountId: 5, toSubaccountName: 'Vieja' };
+
+    expect(deletedSubaccountLabel(expense, 1, 5)).toBe('Vieja (eliminada)');
+    expect(deletedSubaccountLabel(transfer, 1, 5)).toBe('Vieja (eliminada)');
+  });
+
+  it('sin nombre guardado, o si es de otra cuenta, se muestra como eliminada', () => {
+    const expense = { type: 'expense', accountId: 1, subaccountId: 5, subaccountName: 'Vieja' };
+
+    expect(deletedSubaccountLabel({ type: 'expense', accountId: 1, subaccountId: 5 }, 1, 5)).toBe('Subdivisión eliminada');
+    expect(deletedSubaccountLabel(expense, 2, 5)).toBe('Subdivisión eliminada');
+    expect(deletedSubaccountLabel(expense, 1, 6)).toBe('Subdivisión eliminada');
   });
 });
 
