@@ -228,6 +228,45 @@
     transform: scale(0.95);
   }
 
+  /* Selector de color (ColorPicker): cada color es un círculo de la grilla. */
+  .color-swatch {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 1;
+    border-radius: 9999px;
+    transition: transform 0.15s;
+  }
+
+  .color-swatch-selected {
+    transform: scale(1.12);
+    box-shadow:
+      0 0 0 2px #1a1a1a,
+      0 0 0 4px #ffffff;
+  }
+
+  /* Tilde del color elegido y punto del color ya usado: oscuros con borde
+     claro, para que se vean sobre cualquier color. */
+  .color-swatch-mark {
+    color: #ffffff;
+    filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.9));
+  }
+
+  .color-swatch-taken,
+  .color-swatch-legend {
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    background: rgba(0, 0, 0, 0.75);
+    box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+  }
+
+  .color-swatch-legend {
+    display: inline-block;
+    flex-shrink: 0;
+  }
+
   .progress-nu {
     height: 6px;
     background: var(--bg-elevated);

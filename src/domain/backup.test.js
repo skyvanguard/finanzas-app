@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { COLORS } from '../constants/colors';
 import { parseBackup } from './backup';
 
 describe('colores de un backup', () => {
@@ -15,6 +16,16 @@ describe('colores de un backup', () => {
     expect(backup.accounts[0].subaccounts[0].color).toBe('#06B6D4');
     expect(backup.categories[0].color).toBe('#ef4444');
     expect(backup.settings[0].value).toEqual({ primary: '#123456', income: '#abcdef' });
+  });
+
+  it('todos los colores de la paleta de la app pasan sin cambios', () => {
+    const backup = parseBackup({
+      accounts: [{ id: 1, color: COLORS[0], subaccounts: COLORS.map((color, index) => ({ id: index + 1, color })) }],
+      categories: COLORS.map((color, index) => ({ id: index + 1, color })),
+    });
+
+    expect(backup.accounts[0].subaccounts.map((sub) => sub.color)).toEqual(COLORS);
+    expect(backup.categories.map((category) => category.color)).toEqual(COLORS);
   });
 
   it('un color que no es #rrggbb (podría ser una url) se reemplaza por uno seguro', () => {

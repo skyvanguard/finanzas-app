@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, CalendarDays, Check, FileText, Layers, LoaderCircle, Wallet, X } from 'lucide-react';
-import { ACCOUNT_TYPES } from '../constants/colors';
+import { ACCOUNT_TYPES, DEFAULT_ACCOUNT_COLOR } from '../constants/colors';
 import { userMessage } from '../domain/errors';
 import { DEFAULT_CURRENCY, currencyOf, currencyUnit } from '../domain/money';
 import { PERIOD, PERIODS, SCOPE, isValidRange, periodRange, statementResult } from '../domain/statement';
@@ -10,7 +10,6 @@ import { downloadStatement } from '../platform/statementPdf';
 import { getLocalDate } from '../utils/dateHelpers';
 import { safeHexColor } from '../utils/safeColor';
 
-const DEFAULT_ACCOUNT_COLOR = '#8b5cf6';
 const DEFAULT_WALLPAPER_IMAGE = '/bg.jpg';
 
 const INPUT_CLASS =

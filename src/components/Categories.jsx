@@ -4,7 +4,9 @@ import { addCategory, deleteCategory, updateCategory } from '../db/database';
 import { currencyUnit, formatAmount, formatAmountInput, parseAmountInput } from '../domain/money';
 import { userMessage } from '../domain/errors';
 import { alertDialog, confirmDialog } from '../ui/dialogs';
-import { COLORS } from '../constants/colors';
+import { DEFAULT_COLOR } from '../constants/colors';
+import { ColorPicker } from '../ui/ColorPicker';
+import { colorAfterTypeChange, colorsInUse, suggestColor } from '../ui/colorChoice';
 import { FormModal } from './FormModal';
 
 // El monto por defecto de una categoría siempre está en guaraníes.
@@ -17,25 +19,44 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
   const [editingCategory, setEditingCategory] = useState(null);
   // Evita que un doble toque en "Crear" guarde la categoría dos veces.
   const [saving, setSaving] = useState(false);
+  // True cuando el color del formulario lo eligió el usuario (no es el sugerido).
+  const [hasPickedColor, setHasPickedColor] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
     type: 'expense',
-    color: COLORS[0],
+    color: DEFAULT_COLOR,
     isFixed: false,
     defaultAmount: '',
   });
 
   const filteredCategories = categories.filter((category) => category.type === activeType);
 
-  // La categoría nueva toma el tipo de la pestaña activa.
+  // Colores de las otras categorías del mismo tipo: son las que se ven juntas en
+  // las listas, así que entre ellas conviene no repetir.
+  const colorsOfType = (type, exceptId = null) =>
+    colorsInUse(
+      categories.filter((category) => category.type === type),
+      exceptId,
+    );
+
+  // La categoría nueva toma el tipo de la pestaña activa y un color que nadie usa.
   const openNewForm = () => {
     setEditingCategory(null);
-    setFormData({ name: '', type: activeType, color: COLORS[0], isFixed: false, defaultAmount: '' });
+    setHasPickedColor(false);
+    setFormData({
+      name: '',
+      type: activeType,
+      color: suggestColor(colorsOfType(activeType)),
+      isFixed: false,
+      defaultAmount: '',
+    });
     setShowForm(true);
   };
 
   const openEditForm = (category) => {
     setEditingCategory(category);
+    // Al editar, el color es el de la categoría: nunca se cambia solo.
+    setHasPickedColor(true);
     setFormData({
       name: category.name,
       type: category.type,
@@ -44,6 +65,14 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
       defaultAmount: category.defaultAmount ? String(category.defaultAmount) : '',
     });
     setShowForm(true);
+  };
+
+  // Cambia el tipo en el formulario. A una categoría nueva con el color sugerido
+  // se le sugiere otro: el anterior estaba libre entre las del otro tipo.
+  const changeFormType = (type) => {
+    if (type === formData.type) return;
+    const color = colorAfterTypeChange({ color: formData.color, hasPickedColor, usedColors: colorsOfType(type) });
+    setFormData({ ...formData, type, color });
   };
 
   const handleSubmit = async (e) => {
@@ -182,7 +211,7 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setFormData({ ...formData, type: 'expense' })}
+                  onClick={() => changeFormType('expense')}
                   className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-2 ${formData.type === 'expense' ? 'bg-expense' : 'bg-[#262626]'}`}
                 >
                   <TrendingDown
@@ -195,7 +224,7 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFormData({ ...formData, type: 'income' })}
+                  onClick={() => changeFormType('income')}
                   className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-2 ${formData.type === 'income' ? 'bg-income' : 'bg-[#262626]'}`}
                 >
                   <TrendingUp
@@ -239,20 +268,14 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
               <p className="text-faint text-xs mt-1">Se autocompleta al seleccionar esta categoría</p>
             </div>
 
-            <div>
-              <label className="text-muted text-sm mb-2 block">Color</label>
-              <div className="flex gap-3 flex-wrap">
-                {COLORS.map((colorOption) => (
-                  <button
-                    key={colorOption}
-                    type="button"
-                    onClick={() => setFormData({ ...formData, color: colorOption })}
-                    className={`w-11 h-11 rounded-full transition-all ${formData.color === colorOption ? 'ring-2 ring-white ring-offset-2 ring-offset-[#1a1a1a] scale-110' : ''}`}
-                    style={{ background: colorOption }}
-                  />
-                ))}
-              </div>
-            </div>
+            <ColorPicker
+              value={formData.color}
+              onChange={(color) => {
+                setHasPickedColor(true);
+                setFormData({ ...formData, color });
+              }}
+              usedColors={colorsOfType(formData.type, editingCategory?.id ?? null)}
+            />
 
             <div className="flex items-center justify-between p-4 bg-[#262626] rounded-xl">
               <div>

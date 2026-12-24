@@ -36,7 +36,9 @@ import {
 } from '../domain/money';
 import { userMessage } from '../domain/errors';
 import { alertDialog, confirmDialog } from '../ui/dialogs';
-import { ACCOUNT_TYPES, COLORS } from '../constants/colors';
+import { ACCOUNT_TYPES, DEFAULT_ACCOUNT_COLOR, DEFAULT_COLOR } from '../constants/colors';
+import { ColorPicker } from '../ui/ColorPicker';
+import { colorsInUse, suggestColor } from '../ui/colorChoice';
 import { FormModal } from './FormModal';
 
 // Saldos de cuentas y montos asignados pueden ser negativos: el input conserva el "-".
@@ -64,12 +66,13 @@ const allocationWidth = (allocated, balance) => {
 
 // Formulario para crear una cuenta. Elegir un tipo también aplica su color por defecto.
 // La moneda se elige acá y no se puede cambiar después.
-function NewAccountForm({ onClose, onSave }) {
+// `usedColors`: colores de las demás cuentas, para marcarlos en el selector.
+function NewAccountForm({ usedColors, onClose, onSave }) {
   const [name, setName] = useState('');
   const [type, setType] = useState('digital');
   const [currency, setCurrency] = useState(DEFAULT_CURRENCY);
   const [balance, setBalance] = useState('');
-  const [color, setColor] = useState(COLORS[1]);
+  const [color, setColor] = useState(DEFAULT_ACCOUNT_COLOR);
   const [isSaving, setIsSaving] = useState(false);
 
   const handleCurrencyChange = (nextCurrency) => {
@@ -182,20 +185,7 @@ function NewAccountForm({ onClose, onSave }) {
           </div>
         </div>
 
-        <div>
-          <label className="text-soft text-sm mb-3 block">Color</label>
-          <div className="flex gap-4 flex-wrap">
-            {COLORS.map((colorOption) => (
-              <button
-                key={colorOption}
-                type="button"
-                onClick={() => setColor(colorOption)}
-                className={`w-12 h-12 rounded-full transition-all ${color === colorOption ? 'ring-4 ring-white/30 scale-110' : ''}`}
-                style={{ background: colorOption }}
-              />
-            ))}
-          </div>
-        </div>
+        <ColorPicker value={color} onChange={setColor} usedColors={usedColors} />
 
         <div className="pt-8 pb-12">
           <button
@@ -213,10 +203,11 @@ function NewAccountForm({ onClose, onSave }) {
 
 // Formulario para crear una subdivisión; el monto no puede superar lo que queda sin asignar.
 // `currency` es la moneda de la cuenta: el monto asignado se expresa en ella.
-function NewSubaccountForm({ accountId, accountBalance, existingAllocated, currency, onClose, onSave }) {
+// `usedColors`: colores de las otras subdivisiones de la cuenta; la nueva arranca con uno libre.
+function NewSubaccountForm({ accountId, accountBalance, existingAllocated, currency, usedColors, onClose, onSave }) {
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
-  const [color, setColor] = useState(COLORS[0]);
+  const [color, setColor] = useState(() => suggestColor(usedColors));
   const [isSaving, setIsSaving] = useState(false);
 
   const available = accountBalance - existingAllocated;
@@ -281,20 +272,7 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, curre
           </div>
         </div>
 
-        <div>
-          <label className="text-soft text-sm mb-3 block">Color</label>
-          <div className="flex gap-4 flex-wrap">
-            {COLORS.map((colorOption) => (
-              <button
-                key={colorOption}
-                type="button"
-                onClick={() => setColor(colorOption)}
-                className={`w-10 h-10 rounded-full transition-all ${color === colorOption ? 'ring-4 ring-white/30 scale-110' : ''}`}
-                style={{ background: colorOption }}
-              />
-            ))}
-          </div>
-        </div>
+        <ColorPicker value={color} onChange={setColor} usedColors={usedColors} />
 
         <div className="pt-6 pb-12">
           <button
@@ -318,6 +296,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
   const [editingSubaccountId, setEditingSubaccountId] = useState(null);
   const [editAmount, setEditAmount] = useState('');
   const [editName, setEditName] = useState('');
+  const [editColor, setEditColor] = useState('');
 
   const Icon = ACCOUNT_TYPES.find((accountType) => accountType.id === account.type)?.icon || Wallet;
   const currency = currencyOf(account);
@@ -329,6 +308,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
     setEditingSubaccountId(sub.id);
     setEditAmount(toInputText(sub.allocated, currency));
     setEditName(sub.name ?? '');
+    setEditColor(sub.color ?? '');
   };
 
   const handleSaveSubaccount = async (sub) => {
@@ -344,7 +324,11 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
 
     try {
       // Nombre vacío: se conserva el anterior.
-      await updateSubaccount(account.id, sub.id, { name: editName.trim() || sub.name, allocated });
+      await updateSubaccount(account.id, sub.id, {
+        name: editName.trim() || sub.name,
+        allocated,
+        color: editColor || sub.color,
+      });
       setEditingSubaccountId(null);
       onRefresh();
     } catch (error) {
@@ -471,6 +455,13 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                         <X size={16} />
                       </button>
                     </div>
+                    <div className="pt-2">
+                      <ColorPicker
+                        value={editColor}
+                        onChange={setEditColor}
+                        usedColors={colorsInUse(subaccounts, sub.id)}
+                      />
+                    </div>
                   </div>
                 ) : (
                   <div className="flex items-center gap-3">
@@ -527,6 +518,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
           accountBalance={account.balance}
           existingAllocated={totalAllocated}
           currency={currency}
+          usedColors={colorsInUse(subaccounts)}
           onClose={() => setShowNewSubaccount(false)}
           onSave={handleSubaccountCreated}
         />
@@ -554,14 +546,14 @@ function ReadOnlyAccountType({ typeId }) {
 // Formulario para editar nombre, tipo, saldo y color de una cuenta existente.
 // La moneda solo se muestra: no se puede cambiar. La cuenta de efectivo tampoco
 // cambia de tipo (no se puede borrar) y ninguna otra puede pasar a ser de efectivo.
-function EditAccountForm({ account, onClose, onSave }) {
+function EditAccountForm({ account, usedColors, onClose, onSave }) {
   const currency = currencyOf(account);
   const isCash = account.type === CASH_TYPE;
   const selectableTypes = ACCOUNT_TYPES.filter((accountType) => accountType.id !== CASH_TYPE);
   const [name, setName] = useState(account.name);
   const [type, setType] = useState(account.type);
   const [balance, setBalance] = useState(toInputText(account.balance, currency));
-  const [color, setColor] = useState(account.color || COLORS[0]);
+  const [color, setColor] = useState(account.color || DEFAULT_COLOR);
   const [isSaving, setIsSaving] = useState(false);
 
   const handleSubmit = async (e) => {
@@ -652,20 +644,7 @@ function EditAccountForm({ account, onClose, onSave }) {
           </div>
         </div>
 
-        <div>
-          <label className="text-soft text-sm mb-3 block">Color</label>
-          <div className="flex gap-4 flex-wrap">
-            {COLORS.map((colorOption) => (
-              <button
-                key={colorOption}
-                type="button"
-                onClick={() => setColor(colorOption)}
-                className={`w-12 h-12 rounded-full transition-all ${color === colorOption ? 'ring-4 ring-white/30 scale-110' : ''}`}
-                style={{ background: colorOption }}
-              />
-            ))}
-          </div>
-        </div>
+        <ColorPicker value={color} onChange={setColor} usedColors={usedColors} />
 
         <div className="flex gap-3 pt-6 pb-12">
           <button
@@ -765,11 +744,16 @@ export default function Accounts({ accounts, onRefresh, showBalance, toggleBalan
       </div>
 
       {showNewAccount && (
-        <NewAccountForm onClose={() => setShowNewAccount(false)} onSave={handleAccountCreated} />
+        <NewAccountForm
+          usedColors={colorsInUse(accounts)}
+          onClose={() => setShowNewAccount(false)}
+          onSave={handleAccountCreated}
+        />
       )}
       {editingAccount && (
         <EditAccountForm
           account={editingAccount}
+          usedColors={colorsInUse(accounts, editingAccount.id)}
           onClose={() => setEditingAccount(null)}
           onSave={handleAccountUpdated}
         />
