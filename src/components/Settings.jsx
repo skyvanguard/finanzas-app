@@ -655,9 +655,9 @@ export default function Settings({ accounts = [], categories = [], transactions 
         </div>
       )}
 
-      <div className="bg-primary/10 border border-primary/20 rounded-xl p-4">
-        <p className="text-primary text-sm">
-          <strong>Tip:</strong>
+      <div className="bg-[#1a1a1a] border border-primary/30 rounded-xl p-4">
+        <p className="text-soft text-sm">
+          <strong className="text-primary">Tip:</strong>
           {' Exportá un backup regularmente para no perder tus datos. Todo se guarda localmente en tu dispositivo.'}
         </p>
       </div>
