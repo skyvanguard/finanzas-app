@@ -13,7 +13,9 @@ import {
 import { getMonthlyStats } from '../db/database';
 import { FROM_SIDE, TO_SIDE, displayAccountName } from '../domain/accountNames';
 import { getCategoryName } from '../utils/dataHelpers';
-import { formatDate, getCurrentMonthName, getDaysUntil } from '../utils/dateHelpers';
+import { daysUntilDue } from '../domain/loanSchedule';
+import { dueLabel } from '../ui/dueLabel';
+import { formatDate, getCurrentMonthName, getLocalDate } from '../utils/dateHelpers';
 import { typeIconBackground, typeTextClass } from '../ui/typeStyles';
 import {
   CURRENCY_CODES,
@@ -70,8 +72,9 @@ export default function Dashboard({
   // eslint-disable-next-line no-unused-vars
   const { activeLoans, nextPayment } = useMemo(() => {
     if (!loans || loans.length === 0) return { activeLoans: [], nextPayment: null };
+    const today = getLocalDate();
     const pendingLoans = loans.filter((loan) => loan.paidInstallments < loan.totalInstallments);
-    const firstDue = pendingLoans.sort((a, b) => getDaysUntil(a.dueDay) - getDaysUntil(b.dueDay))[0];
+    const firstDue = pendingLoans.sort((a, b) => daysUntilDue(a, today) - daysUntilDue(b, today))[0];
     return { activeLoans: pendingLoans, nextPayment: firstDue };
   }, [loans]);
 
@@ -184,7 +187,7 @@ export default function Dashboard({
           <p className="text-white text-xs uppercase tracking-wider mb-2 font-semibold">Préstamos activos</p>
           <div className="bg-[#1a1a1a] rounded-xl divide-y divide-[#262626]">
             {activeLoans.map((loan) => {
-              const daysUntil = getDaysUntil(loan.dueDay);
+              const daysUntil = daysUntilDue(loan, getLocalDate());
               const isUrgent = daysUntil <= 5;
               return (
                 <div key={loan.id} className="p-3">
@@ -206,7 +209,7 @@ export default function Dashboard({
                     <div className="text-right shrink-0">
                       <p className="text-white font-semibold text-sm">{showBalance ? formatListAmount(loan.monthlyPayment, currencyOf(loan)) : '••••'}</p>
                       <p className={`text-xs ${isUrgent ? 'text-[#ff6b6b]' : 'text-muted'}`}>
-                        {daysUntil === 0 ? '¡Hoy!' : `${daysUntil}d`}
+                        {dueLabel(daysUntil, '¡Hoy!')}
                       </p>
                     </div>
                   </div>

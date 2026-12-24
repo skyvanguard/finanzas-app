@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { getAccountName, getCategoryName, groupByDate } from './dataHelpers';
-import { formatDate, getDaysUntil, getLocalDate, getLocalDateTime } from './dateHelpers';
+import { formatDate, getLocalDate, getLocalDateTime } from './dateHelpers';
 
 describe('búsquedas sobre las listas', () => {
   const accounts = [{ id: 1, name: 'Banco', balance: 100 }, { id: 2, name: 'Efectivo' }];
@@ -30,25 +30,6 @@ describe('fechas locales', () => {
     vi.setSystemTime(new Date(2026, 10, 28, 21, 52, 35));
     expect(getLocalDate()).toBe('2026-11-28');
     expect(getLocalDateTime()).toMatch(/^2026-11-28T21:52:35[+-]\d{2}:\d{2}$/);
-  });
-
-  it('cuenta los días hasta el vencimiento de este mes o del siguiente', () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date(2026, 10, 28, 12));
-    expect(getDaysUntil(28)).toBe(0);
-    expect(getDaysUntil(30)).toBe(2);
-    expect(getDaysUntil(5)).toBe(7);
-    expect(getDaysUntil('5')).toBe(7);
-  });
-
-  it('un vencimiento el 29, 30 o 31 cae el último día en los meses cortos', () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date(2026, 10, 28, 12)); // noviembre tiene 30 días
-    expect(getDaysUntil(31)).toBe(2);
-    vi.setSystemTime(new Date(2026, 1, 10, 12)); // febrero 2026 tiene 28 días
-    expect(getDaysUntil(30)).toBe(18);
-    vi.setSystemTime(new Date(2026, 0, 31, 12)); // pasó el 30 de enero: el próximo es el 28 de febrero
-    expect(getDaysUntil(30)).toBe(28);
   });
 
   it('formatea una fecha YYYY-MM-DD sin correrla al día anterior', () => {

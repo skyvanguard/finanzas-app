@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { addMonths, format } from 'date-fns';
+import { format, isValid, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
 import {
   Check,
@@ -14,9 +14,20 @@ import {
 } from 'lucide-react';
 import { addLoan, deleteLoan, editLoan, payLoanInstallment } from '../db/database';
 import { userMessage } from '../domain/errors';
+import {
+  assumedNextDueMonth,
+  daysUntilDue,
+  endMonthOf,
+  isMonth,
+  monthOf,
+  nextDueDateOf,
+  nextDueMonthOf,
+} from '../domain/loanSchedule';
+import { isPasteEvent } from '../ui/pasteEvent';
 import { alertDialog, confirmDialog } from '../ui/dialogs';
+import { dueLabel } from '../ui/dueLabel';
 import { getAccountName } from '../utils/dataHelpers';
-import { getDaysUntil } from '../utils/dateHelpers';
+import { getLocalDate } from '../utils/dateHelpers';
 import {
   CURRENCIES,
   CURRENCY_CODES,
@@ -77,11 +88,29 @@ const resolveLoanAccount = (form, accounts, originalLoan) => {
   };
 };
 
+// Mes de la próxima cuota que muestra el formulario: el elegido o, mientras no se
+// elige ninguno, el que resulta del día de vencimiento (este mes si todavía no
+// pasó, y si pasó, el siguiente).
+const formNextDueMonth = (form, today) => {
+  if (form.nextDueMonth) return form.nextDueMonth;
+  const dueDay = toInteger(form.dueDay);
+  const isDueDayValid = dueDay !== null && dueDay >= MIN_DUE_DAY && dueDay <= MAX_DUE_DAY;
+  return isDueDayValid ? assumedNextDueMonth(dueDay, today) : monthOf(today);
+};
+
+// "28 dic 2026" y "dic 2026". Un préstamo con datos absurdos (por ejemplo, de un
+// backup editado a mano) puede dar una fecha imposible: se muestra una raya en
+// vez de dejar la vista sin dibujar.
+const NO_DATE = '—';
+const formatWith = (date, pattern) => (isValid(date) ? format(date, pattern, { locale: es }) : NO_DATE);
+const formatDueDate = (date) => formatWith(parseISO(date), 'd MMM yyyy');
+const formatMonth = (month) => (isMonth(month) ? formatWith(parseISO(`${month}-01`), 'MMM yyyy') : NO_DATE);
+
 // Valida el formulario y arma los datos del préstamo tal como se guardan.
 // Devuelve { error } con un mensaje para el usuario, o { data } si todo está bien.
 // La cuota queda en la unidad mínima de la moneda del formulario (centavos en dólares).
-// `originalLoan` es el préstamo que se edita, o null al crear.
-const validateLoanForm = (form, accounts, originalLoan) => {
+// `originalLoan` es el préstamo que se edita, o null al crear; `today` es la fecha local.
+const validateLoanForm = (form, accounts, originalLoan, today) => {
   const name = form.name.trim();
   if (!name) return { error: 'Escribe un nombre para el préstamo' };
 
@@ -111,10 +140,13 @@ const validateLoanForm = (form, accounts, originalLoan) => {
     return { error: `El día de vencimiento debe ser un número entre ${MIN_DUE_DAY} y ${MAX_DUE_DAY}` };
   }
 
+  const nextDueMonth = formNextDueMonth(form, today);
+  if (!isMonth(nextDueMonth)) return { error: 'Elige el mes en que vence la próxima cuota' };
+
   const { error, accountId } = resolveLoanAccount(form, accounts, originalLoan);
   if (error) return { error };
 
-  return { data: { name, totalInstallments, paidInstallments, monthlyPayment, dueDay, accountId } };
+  return { data: { name, totalInstallments, paidInstallments, monthlyPayment, dueDay, nextDueMonth, accountId } };
 };
 
 // Formulario vacío en guaraníes; la cuenta por defecto es la primera en esa moneda.
@@ -125,6 +157,8 @@ const createEmptyForm = (accounts) => ({
   paidInstallments: '0',
   monthlyPayment: '',
   dueDay: '',
+  // Vacío: el formulario propone el mes según el día de vencimiento.
+  nextDueMonth: '',
   accountId: firstAccountIdIn(accounts, DEFAULT_CURRENCY),
 });
 
@@ -140,6 +174,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
   const [paymentAccountId, setPaymentAccountId] = useState('');
   const [paymentSubaccountId, setPaymentSubaccountId] = useState('');
   const [formData, setFormData] = useState(createEmptyForm(accounts));
+  const today = getLocalDate();
 
   // Porcentaje de cuotas pagadas.
   const getProgress = (paid, total) => (paid / total) * 100;
@@ -147,9 +182,6 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
   // Deuda pendiente: cuotas que faltan por el monto de la cuota.
   const getRemainingAmount = (loan) =>
     (loan.totalInstallments - loan.paidInstallments) * loan.monthlyPayment;
-
-  // Fecha estimada de la última cuota, contando las cuotas que faltan desde hoy.
-  const getEndDate = (loan) => addMonths(new Date(), loan.totalInstallments - loan.paidInstallments);
 
   const resetForm = () => {
     setFormData(createEmptyForm(accounts));
@@ -207,7 +239,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
   // Devuelve { result } con lo que devolvió `save`, o null si no se guardó.
   const submitLoan = async (originalLoan, save) => {
     if (isSaving) return null;
-    const { error, data } = validateLoanForm(formData, accounts, originalLoan);
+    const { error, data } = validateLoanForm(formData, accounts, originalLoan, today);
     if (error) {
       alertDialog(error);
       return null;
@@ -283,6 +315,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
       paidInstallments: String(loan.paidInstallments),
       monthlyPayment: amountToInput(loan.monthlyPayment, currency),
       dueDay: String(loan.dueDay),
+      nextDueMonth: nextDueMonthOf(loan, today),
       accountId,
     });
     setEditingLoan(loan);
@@ -403,8 +436,13 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
           <input
             type="text"
             inputMode={amountInputMode(formData.currency)}
-            value={formatAmountInput(formData.monthlyPayment, formData.currency)}
-            onChange={(e) => updateField('monthlyPayment', e.target.value)}
+            value={formData.monthlyPayment}
+            onChange={(e) =>
+              updateField(
+                'monthlyPayment',
+                formatAmountInput(e.target.value, formData.currency, { previous: formData.monthlyPayment, isPaste: isPasteEvent(e) }),
+              )
+            }
             placeholder={formData.currency === DEFAULT_CURRENCY ? '0' : '0,00'}
             className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-primary"
             required
@@ -448,6 +486,21 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
             ))}
           </select>
         </div>
+      </div>
+      <div>
+        <label htmlFor="loan-next-due-month" className="block text-sm text-soft mb-2">
+          Próxima cuota (mes)
+        </label>
+        <input
+          id="loan-next-due-month"
+          type="month"
+          value={formNextDueMonth(formData, today)}
+          onChange={(e) => updateField('nextDueMonth', e.target.value)}
+          className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-primary"
+        />
+        <p className="text-muted text-xs mt-2">
+          Mes en que vence la próxima cuota sin pagar. Al registrar una cuota pasa solo al mes siguiente.
+        </p>
       </div>
       <div className="pt-6 pb-8">
         <button
@@ -493,8 +546,12 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
         <div className="bg-[#1a1a1a] rounded-xl divide-y divide-[#262626]">
           {activeLoans.map((loan) => {
             const progress = getProgress(loan.paidInstallments, loan.totalInstallments);
-            const daysUntilDue = getDaysUntil(loan.dueDay);
-            const isDueSoon = daysUntilDue <= DUE_SOON_DAYS;
+            const daysLeft = daysUntilDue(loan, today);
+            const isOverdue = daysLeft < 0;
+            const isDueSoon = daysLeft <= DUE_SOON_DAYS;
+            // Una cuota vencida va en el rojo de los avisos; una próxima, en el naranja de la vista.
+            const dueTextClass = isOverdue ? 'text-[#ff6b6b]' : 'text-[#f59e0b]';
+            const dueTintClass = isOverdue ? 'bg-[#ff6b6b]/20' : 'bg-[#f59e0b]/20';
             const isProcessing = processingId === loan.id;
             const loanCurrency = currencyOf(loan);
 
@@ -504,20 +561,22 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
                   <div className="flex items-start justify-between mb-4">
                     <div className="flex items-center gap-3">
                       <div
-                        className={`w-11 h-11 rounded-xl flex items-center justify-center ${isDueSoon ? 'bg-[#f59e0b]/20' : 'bg-[#262626]'}`}
+                        className={`w-11 h-11 shrink-0 rounded-xl flex items-center justify-center ${isDueSoon ? dueTintClass : 'bg-[#262626]'}`}
                       >
-                        <CreditCard size={20} className={isDueSoon ? 'text-[#f59e0b]' : 'text-muted'} />
+                        <CreditCard size={20} className={isDueSoon ? dueTextClass : 'text-muted'} />
                       </div>
                       <div>
                         <h3 className="text-white font-semibold">{loan.name}</h3>
                         <p className="text-xs text-muted">{getAccountName(accounts, loan.accountId)}</p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
                       {isDueSoon && (
-                        <span className="bg-[#f59e0b]/20 text-[#f59e0b] text-xs px-2 py-1 rounded-lg flex items-center gap-1">
+                        <span
+                          className={`${dueTintClass} ${dueTextClass} text-xs px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap`}
+                        >
                           <TriangleAlert size={10} />
-                          {daysUntilDue === 0 ? 'Hoy' : `${daysUntilDue}d`}
+                          {dueLabel(daysLeft)}
                         </span>
                       )}
                       <button onClick={() => openEditModal(loan)} className="p-2 text-primary hover:text-primary">
@@ -559,14 +618,14 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
                       </p>
                     </div>
                     <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
-                      <p className="text-muted text-xs mb-1">Vence día</p>
-                      <p className="text-white font-semibold text-sm">{loan.dueDay}</p>
+                      <p className="text-muted text-xs mb-1">Próxima cuota</p>
+                      <p className={`font-semibold text-sm ${isOverdue ? 'text-[#ff6b6b]' : 'text-white'}`}>
+                        {formatDueDate(nextDueDateOf(loan, today))}
+                      </p>
                     </div>
                     <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
                       <p className="text-muted text-xs mb-1">Termina</p>
-                      <p className="text-white font-semibold text-sm">
-                        {format(getEndDate(loan), 'MMM yyyy', { locale: es })}
-                      </p>
+                      <p className="text-white font-semibold text-sm">{formatMonth(endMonthOf(loan, today))}</p>
                     </div>
                   </div>
 
@@ -674,6 +733,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
                 <span className="text-muted text-base">{paymentUnit}</span>
               </p>
               <p className="text-[#f59e0b] text-sm mt-1">{payingLoan.name}</p>
+              <p className="text-soft text-xs mt-1">Vence el {formatDueDate(nextDueDateOf(payingLoan, today))}</p>
             </div>
 
             <div>

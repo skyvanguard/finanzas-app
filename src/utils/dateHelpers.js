@@ -35,19 +35,6 @@ export const getLocalDateTime = () => {
   );
 };
 
-// Días que faltan hasta el día `dueDay` (del mes actual o, si ya pasó, del siguiente).
-// Un vencimiento el 29, 30 o 31 cae el último día en los meses más cortos.
-export const getDaysUntil = (dueDay) => {
-  const today = new Date();
-  const day = Number(dueDay) || 0;
-  const currentDay = today.getDate();
-  const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
-  const daysInNextMonth = new Date(today.getFullYear(), today.getMonth() + 2, 0).getDate();
-  const dueThisMonth = Math.min(day, daysInMonth);
-  if (dueThisMonth >= currentDay) return dueThisMonth - currentDay;
-  return daysInMonth - currentDay + Math.min(day, daysInNextMonth);
-};
-
 // Nombre del mes actual en español (p. ej. "noviembre").
 export const getCurrentMonthName = () => new Date().toLocaleDateString('es-ES', { month: 'long' });
 

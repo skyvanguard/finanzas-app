@@ -7,7 +7,7 @@ App Android de finanzas personales para Paraguay. Funciona sin internet y guarda
 - **Cuentas en guaraníes y en dólares.** Cada cuenta tiene su moneda; los montos nunca se convierten y los totales se muestran por moneda.
 - **Movimientos:** ingresos, gastos y transferencias entre cuentas.
 - **Subdivisiones** dentro de una cuenta, para separar el dinero por destino.
-- **Préstamos** con pago de cuotas.
+- **Préstamos** con pago de cuotas, la fecha de la próxima y aviso de las atrasadas.
 - **Categorías** de ingresos y gastos, con gastos fijos.
 - **Extractos en PDF** por día, semana, mes, año o un rango elegido, de todas las cuentas o de una sola.
 - **Backup:** exporta todos los datos a un archivo y los vuelve a importar.

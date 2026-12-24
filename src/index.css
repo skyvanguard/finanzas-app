@@ -56,6 +56,13 @@
     scroll-behavior: smooth;
   }
 
+  /* La app es oscura: sin esto el ícono del selector de fecha o de mes sale negro
+     sobre el campo oscuro. */
+  input[type='date'],
+  input[type='month'] {
+    color-scheme: dark;
+  }
+
   body {
     font-family: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     background: var(--bg-primary);
