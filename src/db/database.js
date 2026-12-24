@@ -1,5 +1,5 @@
 import { openDB } from 'idb';
-import { getLocalDateTime } from '../utils/dateHelpers';
+import { getLocalDate, getLocalDateTime } from '../utils/dateHelpers';
 import {
   APPLY,
   REVERT,
@@ -11,6 +11,18 @@ import {
 } from '../domain/ledger';
 import { NAMES_BACKFILLED_KEY, stampAccountNames, withAccountNames } from '../domain/accountNames';
 import { DATA_STORES, SETTINGS_STORE, parseBackup } from '../domain/backup';
+import {
+  LOAN_SCHEDULE_KEY,
+  addMonths,
+  assumedNextDueMonth,
+  inferNextDueMonth,
+  isLoanPayment,
+  isMonth,
+  linkLoanPayments,
+  nextDueMonthOf,
+  paymentDescription,
+  withoutLoanLink,
+} from '../domain/loanSchedule';
 import { DEFAULT_CURRENCY, currencyOf, isCurrency } from '../domain/money';
 import { BusinessRuleError } from '../domain/errors';
 import { DEFAULT_ACCOUNTS, DEFAULT_CATEGORIES } from './seedDefaults';
@@ -18,13 +30,19 @@ import { DEFAULT_ACCOUNTS, DEFAULT_CATEGORIES } from './seedDefaults';
 export const DB_NAME = 'finanzas-db';
 export const DB_VERSION = 1;
 // 1.2.0 agrega `currency` a cuentas, movimientos y préstamos (montos en unidad mínima).
-export const EXPORT_VERSION = '1.2.0';
+// 1.3.0 agrega `nextDueMonth` a los préstamos y `loanId` a los pagos de cuotas.
+export const EXPORT_VERSION = '1.3.0';
 
 const ALL_STORES = [...DATA_STORES, SETTINGS_STORE];
 const LEDGER_STORES = ['transactions', 'accounts'];
 const NAMES_STORES = [...LEDGER_STORES, SETTINGS_STORE];
+const LOAN_STORES = [...LEDGER_STORES, 'loans'];
+const LOAN_PAYMENT_STORES = ['transactions', 'loans'];
+const SCHEDULE_STORES = ['transactions', 'loans', SETTINGS_STORE];
 const ACCOUNT_NOT_FOUND = 'Cuenta no encontrada';
 const DIFFERENT_CURRENCY = 'Las cuentas deben ser de la misma moneda';
+const LOAN_PAYMENT_TYPE =
+  'El pago de una cuota no puede cambiar de tipo. Si lo borras, la cuota vuelve a quedar pendiente en el préstamo.';
 
 // Moneda pedida al crear una cuenta o préstamo: PYG si no se indica.
 const currencyOrDefault = (currency) => {
@@ -158,6 +176,47 @@ export const backfillAccountNames = async () => {
 };
 
 // ---------------------------------------------------------------------------
+// Préstamos de versiones anteriores: vínculo de cada pago y próxima cuota
+// ---------------------------------------------------------------------------
+
+// Carga única dentro de `tx` (movimientos, préstamos y ajustes). Vincula con su
+// préstamo los pagos de cuotas que la app registró sin `loanId` y guarda en cada
+// préstamo el mes de su próxima cuota, deducido de sus pagos. Con la marca
+// puesta no hace nada.
+const backfillLoanScheduleIn = async (tx, today) => {
+  const settings = tx.objectStore(SETTINGS_STORE);
+  if ((await settings.get(LOAN_SCHEDULE_KEY))?.value) return;
+  const transactionStore = tx.objectStore('transactions');
+  const loanStore = tx.objectStore('loans');
+  const loans = await loanStore.getAll();
+  const transactions = await transactionStore.getAll();
+
+  const linked = linkLoanPayments(transactions, loans);
+  for (const payment of linked) await transactionStore.put(payment);
+  const linkedById = new Map(linked.map((payment) => [payment.id, payment]));
+  const current = transactions.map((transaction) => linkedById.get(transaction.id) ?? transaction);
+
+  for (const loan of loans) {
+    if (isMonth(loan.nextDueMonth)) continue;
+    const payments = current.filter((transaction) => transaction.loanId === loan.id);
+    const nextDueMonth = inferNextDueMonth(loan, payments, today);
+    await loanStore.put({ ...loan, nextDueMonth });
+  }
+  await settings.put({ key: LOAN_SCHEDULE_KEY, value: true });
+};
+
+// Los préstamos y pagos de antes de la versión 1.4.0 no tienen ni el vínculo ni
+// el mes de la próxima cuota. Esto los completa una sola vez; se puede llamar en
+// cada arranque.
+export const backfillLoanSchedule = async () => {
+  const db = await getDB();
+  const backfilled = await db.get(SETTINGS_STORE, LOAN_SCHEDULE_KEY);
+  if (backfilled?.value) return;
+  const today = getLocalDate();
+  await runInTransaction(SCHEDULE_STORES, (tx) => backfillLoanScheduleIn(tx, today));
+};
+
+// ---------------------------------------------------------------------------
 // Siembra inicial, importar y exportar
 // ---------------------------------------------------------------------------
 
@@ -184,15 +243,19 @@ export const seedInitialData = async (db) => {
 
 // Reemplaza todos los datos y ajustes en una sola transacción. Los movimientos
 // se guardan como vienen, con los nombres que traigan; si el backup no trae la
-// marca de la carga única de nombres, se completa ahí mismo.
-const replaceAllData = (backup) =>
-  runInTransaction(ALL_STORES, async (tx) => {
+// marca de alguna de las cargas únicas (nombres de cuenta, préstamos), se
+// completa ahí mismo.
+const replaceAllData = (backup) => {
+  const today = getLocalDate();
+  return runInTransaction(ALL_STORES, async (tx) => {
     for (const store of ALL_STORES) await tx.objectStore(store).clear();
     await addRecords(tx, backup);
     for (const setting of backup.settings) await tx.objectStore(SETTINGS_STORE).put(setting);
     await markInitialized(tx);
     await backfillNamesIn(tx);
+    await backfillLoanScheduleIn(tx, today);
   });
+};
 
 // Reemplaza TODOS los datos y ajustes por los del JSON recibido. Valida el
 // archivo completo antes de borrar nada.
@@ -423,30 +486,52 @@ export const getTransactions = async (filters = {}) => {
   });
 };
 
+// Si el movimiento es el pago de una cuota, se la devuelve al préstamo: una
+// cuota pagada menos y el vencimiento un mes atrás. Si el préstamo ya se borró
+// no hay nada que devolver.
+const returnInstallment = async (tx, transaction, today) => {
+  if (!isLoanPayment(transaction)) return;
+  const loans = tx.objectStore('loans');
+  const loan = await loans.get(transaction.loanId);
+  if (!loan || !(loan.paidInstallments > 0)) return;
+  await loans.put({
+    ...loan,
+    paidInstallments: loan.paidInstallments - 1,
+    nextDueMonth: addMonths(nextDueMonthOf(loan, today), -1),
+  });
+};
+
 // Revierte el efecto del movimiento en los saldos y lo borra. Las cuentas ya
-// borradas se ignoran, así que se puede borrar historial viejo.
-export const deleteTransaction = (id) =>
-  runInTransaction(LEDGER_STORES, async (tx) => {
+// borradas se ignoran, así que se puede borrar historial viejo. Si era el pago
+// de una cuota, la cuota vuelve a quedar pendiente en su préstamo.
+export const deleteTransaction = (id) => {
+  const today = getLocalDate();
+  return runInTransaction(LOAN_STORES, async (tx) => {
     const transactions = tx.objectStore('transactions');
     const transaction = await transactions.get(id);
     if (!transaction) return;
     const accounts = await loadAccounts(tx, [transaction]);
     await saveAccounts(tx, applyTransaction(accounts, transaction, REVERT));
+    await returnInstallment(tx, transaction, today);
     await transactions.delete(id);
   });
+};
 
 // Revierte la versión guardada, aplica la editada ({ ...guardada, ...updates })
 // y guarda el movimiento, todo junto. Si la edición lo pasa a otra cuenta, esa
 // cuenta tiene que existir y ser de la misma moneda; la cuenta original puede
 // estar borrada (historial). Los nombres guardados se vuelven a leer de las
 // cuentas que existen; los de cuentas o subcuentas borradas se conservan.
+// El pago de una cuota sigue siendo un gasto de su préstamo: se le puede cambiar
+// el monto, la fecha o la cuenta, pero no el tipo ni el préstamo.
 export const updateTransaction = (id, updates) =>
   runInTransaction(LEDGER_STORES, async (tx) => {
     const transactions = tx.objectStore('transactions');
     const previous = await transactions.get(id);
     if (!previous) return null;
     const currency = currencyOf(previous);
-    const edited = { ...previous, ...updates, id: previous.id, currency };
+    const edited = { ...previous, ...updates, id: previous.id, currency, loanId: previous.loanId };
+    if (isLoanPayment(previous) && edited.type !== previous.type) throw new BusinessRuleError(LOAN_PAYMENT_TYPE);
     const accounts = await loadAccounts(tx, [previous, edited]);
     const previousIds = accountIdsOf(previous);
     const newIds = accountIdsOf(edited).filter((accountId) => !previousIds.includes(accountId));
@@ -504,17 +589,25 @@ export const getLoans = async () => {
 };
 
 // El préstamo tiene moneda (PYG por defecto); sus cuotas se pagan en esa moneda.
+// Guarda el mes de su próxima cuota; si no se indica, el que resulta del día de
+// vencimiento (este mes si todavía no pasó, y si pasó, el siguiente).
 export const addLoan = async (loan) => {
   const currency = currencyOrDefault(loan.currency);
+  const nextDueMonth = isMonth(loan.nextDueMonth)
+    ? loan.nextDueMonth
+    : assumedNextDueMonth(loan.dueDay, getLocalDate());
   const db = await getDB();
-  return db.add('loans', { ...loan, currency, createdAt: getLocalDateTime() });
+  return db.add('loans', { ...loan, currency, nextDueMonth, createdAt: getLocalDateTime() });
 };
 
-// Reemplaza solo los campos editables del préstamo (los que falten quedan en undefined).
-export const editLoan = async (id, data) => {
-  const db = await getDB();
-  const loan = await db.get('loans', id);
-  if (loan) {
+// Reemplaza solo los campos editables del préstamo (los que falten quedan en
+// undefined), leyendo y guardando en una sola operación. El mes de la próxima
+// cuota solo cambia si llega uno válido.
+export const editLoan = (id, data) =>
+  runInTransaction(['loans'], async (tx) => {
+    const loans = tx.objectStore('loans');
+    const loan = await loans.get(id);
+    if (!loan) return null;
     const updated = {
       ...loan,
       name: data.name,
@@ -523,17 +616,18 @@ export const editLoan = async (id, data) => {
       monthlyPayment: data.monthlyPayment,
       dueDay: data.dueDay,
       accountId: data.accountId,
+      ...(isMonth(data.nextDueMonth) ? { nextDueMonth: data.nextDueMonth } : {}),
     };
-    await db.put('loans', updated);
+    await loans.put(updated);
     return updated;
-  }
-  return null;
-};
+  });
 
-// Paga la próxima cuota: registra el gasto en la cuenta elegida, lo descuenta
-// y suma la cuota pagada, todo en una sola operación. Devuelve el id del gasto.
-export const payLoanInstallment = (loanId, { accountId, subaccountId = null, date }) =>
-  runInTransaction([...LEDGER_STORES, 'loans'], async (tx) => {
+// Paga la próxima cuota: registra el gasto en la cuenta elegida (vinculado al
+// préstamo con `loanId`), lo descuenta, suma la cuota pagada y pasa el
+// vencimiento al mes siguiente, todo en una sola operación. Devuelve el id del gasto.
+export const payLoanInstallment = (loanId, { accountId, subaccountId = null, date }) => {
+  const today = getLocalDate();
+  return runInTransaction(LOAN_STORES, async (tx) => {
     const loans = tx.objectStore('loans');
     const loan = await loans.get(loanId);
     if (!loan) throw new BusinessRuleError('Préstamo no encontrado');
@@ -544,10 +638,11 @@ export const payLoanInstallment = (loanId, { accountId, subaccountId = null, dat
       type: 'expense',
       amount: loan.monthlyPayment,
       currency,
-      description: `Cuota ${loan.paidInstallments + 1}/${loan.totalInstallments} - ${loan.name}`,
+      description: paymentDescription(loan),
       accountId,
       subaccountId,
       categoryId: null,
+      loanId: loan.id,
       date,
     };
     const accounts = await loadAccounts(tx, [payment]);
@@ -558,14 +653,25 @@ export const payLoanInstallment = (loanId, { accountId, subaccountId = null, dat
     const record = withAccountNames({ ...payment, createdAt: getLocalDateTime() }, accounts);
     const id = await tx.objectStore('transactions').add(record);
     await saveAccounts(tx, applyTransaction(accounts, payment, APPLY));
-    await loans.put({ ...loan, paidInstallments: loan.paidInstallments + 1 });
+    await loans.put({
+      ...loan,
+      paidInstallments: loan.paidInstallments + 1,
+      nextDueMonth: addMonths(nextDueMonthOf(loan, today), 1),
+    });
     return id;
   });
-
-export const deleteLoan = async (id) => {
-  const db = await getDB();
-  await db.delete('loans', id);
 };
+
+// Borra el préstamo y desvincula sus pagos, que quedan como gastos comunes. Si
+// conservaran el `loanId`, borrar uno más adelante le devolvería la cuota a otro
+// préstamo que hubiera recibido el mismo id (pasa al importar en otro teléfono).
+export const deleteLoan = (id) =>
+  runInTransaction(LOAN_PAYMENT_STORES, async (tx) => {
+    const transactions = tx.objectStore('transactions');
+    const payments = (await transactions.getAll()).filter((transaction) => transaction.loanId === id);
+    for (const payment of payments) await transactions.put(withoutLoanLink(payment));
+    await tx.objectStore('loans').delete(id);
+  });
 
 // ---------------------------------------------------------------------------
 // Estadísticas

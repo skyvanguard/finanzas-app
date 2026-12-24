@@ -3,6 +3,7 @@
 
 import { BusinessRuleError } from './errors';
 import { accountIdsOf } from './ledger';
+import { LOAN_SCHEDULE_KEY, isMonth, withoutLoanLink, withoutNextDueMonth } from './loanSchedule';
 import { currencyOf, isCurrency } from './money';
 import { safeHexColor } from '../utils/safeColor';
 
@@ -83,6 +84,51 @@ const withSafeThemeColors = (setting) => {
   return { ...setting, value: Object.fromEntries(colors) };
 };
 
+// --- Préstamos: vínculo de cada pago (`loanId`) y mes de la próxima cuota ---
+
+// Primer formato de backup que trae esos dos datos.
+const LOAN_SCHEDULE_SINCE = [1, 3, 0];
+const VERSION_PATTERN = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
+
+// true si el backup lo escribió una app que ya manejaba esos datos. Sin versión
+// reconocible se toma por un backup anterior.
+const hasLoanSchedule = (version) => {
+  if (typeof version !== 'string' || !VERSION_PATTERN.test(version)) return false;
+  const parts = version.split('.').map(Number);
+  const firstDifferent = parts.findIndex((part, index) => part !== LOAN_SCHEDULE_SINCE[index]);
+  return firstDifferent === -1 || parts[firstDifferent] > LOAN_SCHEDULE_SINCE[firstDifferent];
+};
+
+// Un `loanId` se usa como clave para buscar el préstamo al borrar el pago: solo
+// se conserva si es el id de un préstamo del backup. Uno que apunta a un
+// préstamo que ya no está le devolvería la cuota al que reciba ese id después.
+const withSafeLoanLink = (loanIds) => (transaction) =>
+  'loanId' in transaction && !loanIds.has(transaction.loanId) ? withoutLoanLink(transaction) : transaction;
+
+// Un `nextDueMonth` entra en cuentas de fechas: si no es un mes 'YYYY-MM', se quita.
+const withSafeNextDueMonth = (loan) =>
+  'nextDueMonth' in loan && !isMonth(loan.nextDueMonth) ? withoutNextDueMonth(loan) : loan;
+
+// Un backup de un formato anterior puede traer estos datos si antes pasó por
+// esta versión, pero la app que lo escribió no los mantenía (pagar una cuota
+// ahí no vincula el pago ni adelanta el vencimiento). Se descartan, junto con la
+// marca de la carga única, para que al importar se deduzcan otra vez.
+const withoutLoanSchedule = ({ transactions, loans, settings }) => ({
+  transactions: transactions.map((transaction) => ('loanId' in transaction ? withoutLoanLink(transaction) : transaction)),
+  loans: loans.map((loan) => ('nextDueMonth' in loan ? withoutNextDueMonth(loan) : loan)),
+  settings: settings.filter((setting) => setting.key !== LOAN_SCHEDULE_KEY),
+});
+
+const withSafeLoanSchedule = ({ transactions, loans, settings }, version) => {
+  if (!hasLoanSchedule(version)) return withoutLoanSchedule({ transactions, loans, settings });
+  const loanIds = new Set(loans.map((loan) => loan.id).filter(Number.isInteger));
+  return {
+    transactions: transactions.map(withSafeLoanLink(loanIds)),
+    loans: loans.map(withSafeNextDueMonth),
+    settings,
+  };
+};
+
 /**
  * Devuelve el backup con todas las listas presentes (vacías si faltan) o lanza
  * un error que explica qué está mal.
@@ -106,10 +152,16 @@ export const parseBackup = (data) => {
   if (!settings.every((setting) => typeof setting.key === 'string')) {
     throw new BusinessRuleError('El backup no es válido: hay ajustes sin "key"');
   }
+  const loanSchedule = withSafeLoanSchedule(
+    { transactions: backup.transactions, loans: backup.loans, settings },
+    data.version,
+  );
   return {
     ...backup,
     accounts: backup.accounts.map(withSafeAccountColors),
     categories: backup.categories.map(withSafeColor),
-    settings: settings.map(withSafeThemeColors).map(withSafeWallpaper),
+    transactions: loanSchedule.transactions,
+    loans: loanSchedule.loans,
+    settings: loanSchedule.settings.map(withSafeThemeColors).map(withSafeWallpaper),
   };
 };

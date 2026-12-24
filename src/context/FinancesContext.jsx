@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { FinancesContext } from './useFinances';
 import {
   backfillAccountNames,
+  backfillLoanSchedule,
   getAccounts,
   getCategories,
   getLoans,
@@ -19,6 +20,17 @@ const backfillNamesOrContinue = async () => {
     await backfillAccountNames();
   } catch (error) {
     console.error('Error al completar los nombres de cuentas:', error);
+  }
+};
+
+// Completa, en los préstamos de versiones anteriores, el vínculo de cada pago
+// con su préstamo y el mes de la próxima cuota. Si falla, la app arranca igual
+// (los vencimientos se suponen como antes) y lo reintenta en el próximo inicio.
+const backfillLoanScheduleOrContinue = async () => {
+  try {
+    await backfillLoanSchedule();
+  } catch (error) {
+    console.error('Error al completar los préstamos:', error);
   }
 };
 
@@ -61,6 +73,7 @@ export function FinancesProvider({ children }) {
       const db = await initDB();
       await seedInitialData(db);
       await backfillNamesOrContinue();
+      await backfillLoanScheduleOrContinue();
       const theme = await getTheme();
       applyTheme(theme);
       await loadData();

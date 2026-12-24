@@ -65,3 +65,66 @@ describe('colores de un backup', () => {
     expect(backup.settings[0]).toEqual(wallpaper);
   });
 });
+
+describe('préstamos de un backup', () => {
+  const FLAG = { key: 'loanScheduleBackfilled', value: true };
+  const backupWith = (loan, transaction, extra = {}) =>
+    parseBackup({
+      accounts: [],
+      loans: [{ id: 1, name: 'Auto', ...loan }],
+      transactions: [{ id: 1, type: 'expense', amount: 1, ...transaction }],
+      version: '1.3.0',
+      ...extra,
+    });
+
+  it('conserva el mes de la próxima cuota y el vínculo del pago cuando son válidos', () => {
+    const backup = backupWith({ nextDueMonth: '2027-01' }, { loanId: 1 });
+
+    expect(backup.loans[0].nextDueMonth).toBe('2027-01');
+    expect(backup.transactions[0].loanId).toBe(1);
+  });
+
+  it('quita un mes que no es YYYY-MM', () => {
+    expect(backupWith({ nextDueMonth: '2027-13' }, {}).loans[0]).not.toHaveProperty('nextDueMonth');
+    expect(backupWith({ nextDueMonth: 202701 }, {}).loans[0]).not.toHaveProperty('nextDueMonth');
+    expect(backupWith({ nextDueMonth: { $gt: '' } }, {}).loans[0]).not.toHaveProperty('nextDueMonth');
+  });
+
+  it('quita un vínculo que no es un id entero (se usaría como clave de búsqueda)', () => {
+    expect(backupWith({}, { loanId: '1' }).transactions[0]).not.toHaveProperty('loanId');
+    expect(backupWith({}, { loanId: [1] }).transactions[0]).not.toHaveProperty('loanId');
+    expect(backupWith({}, { loanId: 1.5 }).transactions[0]).not.toHaveProperty('loanId');
+    expect(backupWith({}, { loanId: null }).transactions[0]).not.toHaveProperty('loanId');
+  });
+
+  it('quita el vínculo con un préstamo que no está en el backup', () => {
+    expect(backupWith({}, { loanId: 2 }).transactions[0]).not.toHaveProperty('loanId');
+  });
+
+  it('un backup sin esos campos queda igual', () => {
+    const backup = backupWith({}, {});
+
+    expect(backup.loans[0]).toEqual({ id: 1, name: 'Auto' });
+    expect(backup.transactions[0]).toEqual({ id: 1, type: 'expense', amount: 1 });
+  });
+
+  it('de un formato posterior también los conserva', () => {
+    for (const version of ['1.3.1', '1.10.0', '2.0.0']) {
+      const backup = backupWith({ nextDueMonth: '2027-01' }, { loanId: 1 }, { version, settings: [FLAG] });
+
+      expect(backup.loans[0].nextDueMonth).toBe('2027-01');
+      expect(backup.transactions[0].loanId).toBe(1);
+      expect(backup.settings).toEqual([FLAG]);
+    }
+  });
+
+  it('de un formato anterior no se confía en ellos: se quitan, con la marca, para deducirlos otra vez', () => {
+    for (const version of ['1.2.0', '1.1.0', '0.9.9', undefined, 'x', 13, '1.3']) {
+      const backup = backupWith({ nextDueMonth: '2027-01' }, { loanId: 1 }, { version, settings: [FLAG, { key: 'initialized', value: true }] });
+
+      expect(backup.loans[0]).toEqual({ id: 1, name: 'Auto' });
+      expect(backup.transactions[0]).toEqual({ id: 1, type: 'expense', amount: 1 });
+      expect(backup.settings).toEqual([{ key: 'initialized', value: true }]);
+    }
+  });
+});
