@@ -249,13 +249,25 @@ const byDateThenCreation = (a, b) => {
 };
 
 // Un bloque por moneda con movimientos, en el orden de CURRENCY_CODES.
+// `transfers` es todo lo transferido; `transfersIn` y `transfersOut`, la parte que
+// entró y la que salió del alcance (0 con todas las cuentas, donde una
+// transferencia no suma ni resta). Así el neto se puede comprobar:
+// net = income - expense + transfersIn - transfersOut.
 const totalsByCurrency = (transactions, scope) => {
   const sumOf = (valueOf) => sumByCurrency(transactions, valueOf);
   const sumOfKind = (kind) => sumOf((transaction) => (kindOf(transaction) === kind ? amountOf(transaction) : 0));
+  const sumOfTransfers = (direction) =>
+    sumOf((transaction) =>
+      kindOf(transaction) === KIND.TRANSFER && transferDirection(transaction, scope) === direction
+        ? amountOf(transaction)
+        : 0,
+    );
   const counts = sumOf(() => 1);
   const income = sumOfKind(KIND.INCOME);
   const expense = sumOfKind(KIND.EXPENSE);
   const transfers = sumOfKind(KIND.TRANSFER);
+  const transfersIn = sumOfTransfers(1);
+  const transfersOut = sumOfTransfers(-1);
   const net = sumOf((transaction) => signedAmount(transaction, scope));
   return CURRENCY_CODES.filter((currency) => counts[currency] > 0).map((currency) => ({
     currency,
@@ -263,6 +275,8 @@ const totalsByCurrency = (transactions, scope) => {
     income: income[currency],
     expense: expense[currency],
     transfers: transfers[currency],
+    transfersIn: transfersIn[currency],
+    transfersOut: transfersOut[currency],
     net: net[currency],
   }));
 };
@@ -280,8 +294,9 @@ const totalsByCurrency = (transactions, scope) => {
  * @returns {{
  *   count: number,
  *   days: { date: string, rows: { description: string, detail: string, kind: string, sign: number, amount: number, currency: string }[] }[],
- *   totals: { currency: string, count: number, income: number, expense: number, transfers: number, net: number }[],
- * }}
+ *   totals: { currency: string, count: number, income: number, expense: number, transfers: number, transfersIn: number, transfersOut: number, net: number }[],
+ *   isScoped: boolean,
+ * }} `isScoped` es true si el extracto es de una cuenta o subdivisión y no de todas
  */
 export const buildStatement = ({ transactions, accounts, categories, range, scope }) => {
   const inRange = (transactions || []).filter(
@@ -295,7 +310,7 @@ export const buildStatement = ({ transactions, accounts, categories, range, scop
       .filter((transaction) => transaction.date === date)
       .map((transaction) => rowFor(transaction, accounts, categories, scope)),
   }));
-  return { count: sorted.length, days, totals: totalsByCurrency(sorted, scope) };
+  return { count: sorted.length, days, totals: totalsByCurrency(sorted, scope), isScoped: !isWholeScope(scope) };
 };
 
 // --- HTML ---
@@ -376,7 +391,24 @@ const dayBlocks = (day, formatRowAmount) => {
 const currencyHeadingHtml = (currency) => `
       <div style="font-size:12px;font-weight:700;color:#6b7280;letter-spacing:0.4px;margin-bottom:8px;">${escapeHtml(currencyName(currency))}</div>`;
 
-const totalsHtml = (total, { formatRowAmount, hasHeading }) => {
+const transferTotalHtml = (label, text) =>
+  `<div><span style="color:#6b7280;">${label}:</span> <b style="color:${KIND_COLORS[KIND.TRANSFER]};white-space:nowrap;">${text}</b></div>`;
+
+// Transferencias del resumen. Con todas las cuentas es plata que cambió de
+// cuenta: no suma ni resta, va sin signo. En el extracto de una cuenta o
+// subdivisión se separa lo que entró de lo que salió, para que el saldo neto se
+// pueda comprobar con los números que se muestran.
+const transferTotalsHtml = (total, amount, isScoped) => {
+  if (!isScoped) return transferTotalHtml('Movido entre cuentas', amount(total.transfers));
+  const movedInside = total.transfers - total.transfersIn - total.transfersOut;
+  return [
+    transferTotalHtml('Transferencias recibidas', `${PLUS}${amount(total.transfersIn)}`),
+    transferTotalHtml('Transferencias enviadas', `${MINUS}${amount(total.transfersOut)}`),
+    ...(movedInside > 0 ? [transferTotalHtml('Movido dentro de la cuenta', amount(movedInside))] : []),
+  ].join('\n        ');
+};
+
+const totalsHtml = (total, { formatRowAmount, hasHeading, isScoped }) => {
   const netColor = total.net >= 0 ? KIND_COLORS[KIND.INCOME] : KIND_COLORS[KIND.EXPENSE];
   const netText = `${total.net >= 0 ? PLUS : MINUS}${formatMoney(Math.abs(total.net), total.currency)}`;
   const amount = (value) => escapeHtml(formatRowAmount(value, total.currency));
@@ -386,7 +418,7 @@ const totalsHtml = (total, { formatRowAmount, hasHeading }) => {
         <div><span style="color:#6b7280;">Movimientos:</span> <b>${total.count}</b></div>
         <div><span style="color:#6b7280;">Ingresos:</span> <b style="color:${KIND_COLORS[KIND.INCOME]};white-space:nowrap;">${PLUS}${amount(total.income)}</b></div>
         <div><span style="color:#6b7280;">Gastos:</span> <b style="color:${KIND_COLORS[KIND.EXPENSE]};white-space:nowrap;">${MINUS}${amount(total.expense)}</b></div>
-        <div><span style="color:#6b7280;">Transferencias:</span> <b style="color:${KIND_COLORS[KIND.TRANSFER]};white-space:nowrap;">${amount(total.transfers)}</b></div>
+        ${transferTotalsHtml(total, amount, isScoped)}
       </div>
       <div style="height:1px;background:#e5e7eb;margin:14px 0;"></div>
       <div style="font-size:15px;">
@@ -425,6 +457,7 @@ const closingBlock = (totals, totalsOptions) => `
  * @typedef {{
  *   days: ReturnType<typeof buildStatement>['days'],
  *   totals: ReturnType<typeof buildStatement>['totals'],
+ *   isScoped?: boolean,
  *   meta: { periodLabel: string, rangeLabel: string, scopeLabel: string, generatedAt: string },
  * }} StatementContent lo que devuelve `buildStatement` más los textos del encabezado
  */
@@ -437,14 +470,14 @@ const closingBlock = (totals, totalsOptions) => `
  * @param {StatementContent} statement
  * @returns {string[]}
  */
-export const statementBlocks = ({ days, totals, meta }) => {
+export const statementBlocks = ({ days, totals, meta, isScoped = false }) => {
   const currencies = totals.length > 0 ? totals.map((total) => total.currency) : [DEFAULT_CURRENCY];
   const hasUnits = !isGuaraniOnly(currencies);
   const formatRowAmount = hasUnits ? formatMoney : formatAmount;
   return [
     headerBlock(meta, currencies),
     ...days.flatMap((day) => dayBlocks(day, formatRowAmount)),
-    closingBlock(totals, { formatRowAmount, hasHeading: hasUnits }),
+    closingBlock(totals, { formatRowAmount, hasHeading: hasUnits, isScoped }),
   ];
 };
 

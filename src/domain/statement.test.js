@@ -322,8 +322,10 @@ describe('armado del extracto', () => {
   });
 
   it('sin movimientos devuelve un extracto vacío', () => {
-    expect(build({ range: { start: '2025-01-01', end: '2025-12-31' } })).toEqual({ count: 0, days: [], totals: [] });
-    expect(build({ transactions: [] })).toEqual({ count: 0, days: [], totals: [] });
+    const empty = { count: 0, days: [], totals: [], isScoped: false };
+
+    expect(build({ range: { start: '2025-01-01', end: '2025-12-31' } })).toEqual(empty);
+    expect(build({ transactions: [] })).toEqual(empty);
   });
 
   it('agrupa por día en orden de fecha y, dentro del día, por hora de carga', () => {
@@ -416,25 +418,53 @@ describe('armado del extracto', () => {
 
   it('el resumen va por moneda y nunca suma guaraníes con dólares', () => {
     expect(build().totals).toEqual([
-      { currency: 'PYG', count: 4, income: 1500000, expense: 350000, transfers: 200000, net: 1150000 },
-      { currency: 'USD', count: 2, income: 125050, expense: 5000, transfers: 0, net: 120050 },
+      { currency: 'PYG', count: 4, income: 1500000, expense: 350000, transfers: 200000, transfersIn: 0, transfersOut: 0, net: 1150000 },
+      { currency: 'USD', count: 2, income: 125050, expense: 5000, transfers: 0, transfersIn: 0, transfersOut: 0, net: 120050 },
     ]);
   });
 
   it('el saldo neto de una cuenta cuenta las transferencias que entran y salen', () => {
     // Banco: +1.500.000 de sueldo y -200.000 que salieron a la billetera.
     expect(build({ scope: inBank }).totals).toEqual([
-      { currency: 'PYG', count: 2, income: 1500000, expense: 0, transfers: 200000, net: 1300000 },
+      { currency: 'PYG', count: 2, income: 1500000, expense: 0, transfers: 200000, transfersIn: 0, transfersOut: 200000, net: 1300000 },
     ]);
     // Billetera: -300.000 de supermercado y +200.000 que entraron del banco.
     expect(build({ scope: inWallet }).totals).toEqual([
-      { currency: 'PYG', count: 2, income: 0, expense: 300000, transfers: 200000, net: -100000 },
+      { currency: 'PYG', count: 2, income: 0, expense: 300000, transfers: 200000, transfersIn: 200000, transfersOut: 0, net: -100000 },
     ]);
+  });
+
+  it('en una cuenta, lo recibido y lo enviado por transferencia van por separado y el neto cierra', () => {
+    const BANK = inBank.accountId;
+    const OTHER = inWallet.accountId;
+    const transfers = [
+      { id: 1, type: 'transfer', amount: 100000, fromAccountId: OTHER, toAccountId: BANK, date: '2026-12-02' },
+      { id: 2, type: 'transfer', amount: 30000, fromAccountId: BANK, toAccountId: OTHER, date: '2026-12-03' },
+      { id: 3, type: 'transfer', amount: 5000, fromAccountId: BANK, fromSubaccountId: 1, toAccountId: BANK, toSubaccountId: 2, date: '2026-12-04' },
+      { id: 4, type: 'income', amount: 50000, accountId: BANK, date: '2026-12-05' },
+      { id: 5, type: 'expense', amount: 20000, accountId: BANK, date: '2026-12-06' },
+    ];
+
+    const statement = build({ transactions: transfers, scope: inBank });
+    const [total] = statement.totals;
+
+    expect(statement.isScoped).toBe(true);
+    expect(total).toMatchObject({ transfers: 135000, transfersIn: 100000, transfersOut: 30000, net: 100000 });
+    expect(total.net).toBe(total.income - total.expense + total.transfersIn - total.transfersOut);
+  });
+
+  it('con todas las cuentas ninguna transferencia entra ni sale', () => {
+    const statement = build();
+
+    expect(statement.isScoped).toBe(false);
+    for (const total of statement.totals) {
+      expect(total.net).toBe(total.income - total.expense);
+    }
   });
 
   it('una subcuenta solo cuenta lo suyo', () => {
     expect(build({ scope: inTrips }).totals).toEqual([
-      { currency: 'PYG', count: 1, income: 0, expense: 0, transfers: 200000, net: 200000 },
+      { currency: 'PYG', count: 1, income: 0, expense: 0, transfers: 200000, transfersIn: 200000, transfersOut: 0, net: 200000 },
     ]);
   });
 
@@ -567,6 +597,31 @@ describe('HTML del extracto', () => {
 
     expect(html).toContain('>−100.000 Gs<');
     expect(html).toContain('>+200.000<');
+  });
+
+  it('con todas las cuentas las transferencias van en un solo total, sin signo', () => {
+    const html = htmlFor(guaraniTransactions);
+
+    expect(html).toContain('Movido entre cuentas:');
+    expect(html).not.toContain('Transferencias recibidas');
+    expect(html).not.toContain('Transferencias enviadas');
+  });
+
+  it('en una cuenta separa las transferencias recibidas de las enviadas, con su signo', () => {
+    const html = htmlFor(guaraniTransactions, inWallet);
+
+    expect(html).toContain('Transferencias recibidas:</span> <b style="color:#7c3aed;white-space:nowrap;">+200.000</b>');
+    expect(html).toContain('Transferencias enviadas:</span> <b style="color:#7c3aed;white-space:nowrap;">−0</b>');
+    expect(html).not.toContain('Movido entre cuentas');
+    expect(html).not.toContain('Movido dentro de la cuenta');
+  });
+
+  it('lo movido entre subdivisiones de la misma cuenta se muestra aparte, sin signo', () => {
+    const bank = inBank.accountId;
+    const internal = { id: 9, type: 'transfer', amount: 5000, fromAccountId: bank, fromSubaccountId: 1, toAccountId: bank, toSubaccountId: 2, date: '2026-12-04' };
+    const html = htmlFor([...guaraniTransactions, internal], inBank);
+
+    expect(html).toContain('Movido dentro de la cuenta:</span> <b style="color:#7c3aed;white-space:nowrap;">5.000</b>');
   });
 
   it('con guaraníes y dólares cada monto lleva su unidad y hay un resumen por moneda', () => {
