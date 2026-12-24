@@ -13,12 +13,13 @@ clearExportedFiles().catch((error) => console.error('No se pudieron borrar los a
 
 // Overrides globales inyectados en tiempo de ejecución: vuelven translúcidos los
 // fondos y bordes oscuros de Tailwind para que se vea el fondo de pantalla, y
-// estilizan el control deslizante de brillo.
+// estilizan el control deslizante de brillo. `--surface-boost` los vuelve un poco
+// más opacos cuando el fondo está muy brillante (ver `surfaceBoost`).
 const runtimeOverrides = document.createElement('style');
 runtimeOverrides.textContent = `
-[class*="bg-[#1a1a1a]"] { background: rgba(26,26,26,0.8) !important; }
-[class*="bg-[#121212]"] { background: rgba(18,18,18,0.75) !important; }
-[class*="bg-[#262626]"] { background: rgba(38,38,38,0.85) !important; }
+[class*="bg-[#1a1a1a]"] { background: rgba(26,26,26,calc(0.8 + var(--surface-boost))) !important; }
+[class*="bg-[#121212]"] { background: rgba(18,18,18,calc(0.75 + var(--surface-boost))) !important; }
+[class*="bg-[#262626]"] { background: rgba(38,38,38,calc(0.85 + var(--surface-boost))) !important; }
 [class*="divide-"] > :not(:last-child) { border-color: rgba(255,255,255,0.15) !important; }
 [class*="border-[#262626]"] { border-color: rgba(255,255,255,0.15) !important; }
 [class*="border-[#2a2a2a]"] { border-color: rgba(255,255,255,0.15) !important; }
@@ -29,7 +30,7 @@ input[type="range"]::-webkit-slider-thumb {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #8b5cf6;
+  background: var(--color-primary);
   border: 3px solid #fff;
   box-shadow: 0 2px 6px rgba(0,0,0,0.3);
   cursor: pointer;

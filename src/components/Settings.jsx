@@ -22,9 +22,12 @@ import {
   saveWallpaper,
 } from '../db/database';
 import { userMessage } from '../domain/errors';
+import { reloadApp } from '../navigation/reloadApp';
+import { alertDialog, confirmDialog } from '../ui/dialogs';
 import { saveTextFile } from '../platform/saveFile';
 import { getLocalDate } from '../utils/dateHelpers';
 import StatementModal from './StatementModal';
+import { tint } from '../ui/typeStyles';
 // Versión de la app: la misma que usa el APK (sale de package.json).
 import { version as APP_VERSION } from '../../package.json';
 
@@ -157,7 +160,7 @@ export default function Settings({ accounts = [], categories = [], transactions 
         await saveWallpaper({ ...wallpaperRef.current, brightness: Number(input.value) });
       } catch (error) {
         console.error('Error:', error);
-        alert(userMessage(error, 'Error al guardar el brillo'));
+        alertDialog(userMessage(error, 'Error al guardar el brillo'));
       }
     };
     input.addEventListener('change', persistBrightness);
@@ -182,7 +185,7 @@ export default function Settings({ accounts = [], categories = [], transactions 
       image = await downscaleWallpaper(file);
     } catch (error) {
       console.error('Error:', error);
-      alert('No se pudo cargar la imagen. Probá con otra foto.');
+      alertDialog('No se pudo cargar la imagen. Probá con otra foto.');
       return;
     }
 
@@ -196,7 +199,7 @@ export default function Settings({ accounts = [], categories = [], transactions 
       showWallpaper(latest);
     } catch (error) {
       console.error('Error:', error);
-      alert(userMessage(error, 'Error al guardar el fondo'));
+      alertDialog(userMessage(error, 'Error al guardar el fondo'));
     }
   };
 
@@ -210,7 +213,7 @@ export default function Settings({ accounts = [], categories = [], transactions 
       showWallpaper(DEFAULT_WALLPAPER);
     } catch (error) {
       console.error('Error:', error);
-      alert(userMessage(error, 'Error al guardar el fondo'));
+      alertDialog(userMessage(error, 'Error al guardar el fondo'));
     }
   };
 
@@ -234,10 +237,10 @@ export default function Settings({ accounts = [], categories = [], transactions 
         shareTitle: 'Guardar o enviar el backup',
       });
       // En la app, el menú de compartir de Android ya es la confirmación.
-      if (outcome === 'downloaded') alert('Backup exportado correctamente');
+      if (outcome === 'downloaded') alertDialog('Backup exportado correctamente');
     } catch (error) {
       console.error('Error:', error);
-      alert(userMessage(error, 'Error al exportar'));
+      alertDialog(userMessage(error, 'Error al exportar'));
     } finally {
       setIsExporting(false);
     }
@@ -248,7 +251,11 @@ export default function Settings({ accounts = [], categories = [], transactions 
     const file = input.files?.[0];
     if (!file) return;
 
-    if (!confirm('¿Reemplazar todos los datos actuales con este backup?')) {
+    const isConfirmed = await confirmDialog('¿Reemplazar todos los datos actuales con este backup?', {
+      confirmLabel: 'Reemplazar',
+      isDanger: true,
+    });
+    if (!isConfirmed) {
       input.value = '';
       return;
     }
@@ -257,13 +264,14 @@ export default function Settings({ accounts = [], categories = [], transactions 
     try {
       const text = await file.text();
       await importData(text);
-      alert('Datos importados correctamente');
+      // Se espera a que cierre el aviso: la recarga se lo llevaría puesto.
+      await alertDialog('Datos importados correctamente');
       // Recarga completa para aplicar tema, fondo y datos importados. Sin esto, el
       // fondo viejo que queda en pantalla podía pisar al importado al tocar el brillo.
-      window.location.reload();
+      await reloadApp();
     } catch (error) {
       console.error('Error:', error);
-      alert(userMessage(error, 'Error al importar'));
+      alertDialog(userMessage(error, 'Error al importar'));
     } finally {
       setIsImporting(false);
       input.value = '';
@@ -272,18 +280,23 @@ export default function Settings({ accounts = [], categories = [], transactions 
 
   // Borra los movimientos pero no toca los saldos: son el dinero real de cada cuenta.
   const handleResetTransactions = async () => {
-    if (
-      confirm('¿Eliminar TODAS las transacciones? Los saldos de tus cuentas no cambian.') &&
-      confirm('ÚLTIMA ADVERTENCIA: Esta acción no se puede deshacer.')
-    ) {
-      try {
-        const db = await getDB();
-        await db.clear('transactions');
-        window.location.reload();
-      } catch (error) {
-        console.error('Error:', error);
-        alert(userMessage(error, 'Error al reiniciar'));
-      }
+    const wantsToDelete = await confirmDialog(
+      '¿Eliminar TODAS las transacciones? Los saldos de tus cuentas no cambian.',
+      { confirmLabel: 'Eliminar todo', isDanger: true },
+    );
+    if (!wantsToDelete) return;
+    const isSure = await confirmDialog('Última advertencia: esta acción no se puede deshacer.', {
+      confirmLabel: 'Sí, eliminar',
+      isDanger: true,
+    });
+    if (!isSure) return;
+    try {
+      const db = await getDB();
+      await db.clear('transactions');
+      await reloadApp();
+    } catch (error) {
+      console.error('Error:', error);
+      alertDialog(userMessage(error, 'Error al reiniciar'));
     }
   };
 
@@ -291,7 +304,7 @@ export default function Settings({ accounts = [], categories = [], transactions 
     <div className="space-y-5 fade-in-up">
       <div className="pt-4">
         <h1 className="text-white text-lg font-semibold">Ajustes</h1>
-        <p className="text-white/60 text-sm">Configuración y datos</p>
+        <p className="text-backdrop text-sm">Configuración y datos</p>
       </div>
 
       {/* Personalización */}
@@ -310,7 +323,7 @@ export default function Settings({ accounts = [], categories = [], transactions 
                 </div>
                 <div>
                   <p className="text-white font-medium">Color principal</p>
-                  <p className="text-[#666] text-xs">Botones y acentos</p>
+                  <p className="text-muted text-xs">Botones y acentos</p>
                 </div>
               </div>
               <button
@@ -347,7 +360,7 @@ export default function Settings({ accounts = [], categories = [], transactions 
                 </div>
                 <div>
                   <p className="text-white font-medium">Color ingresos</p>
-                  <p className="text-[#666] text-xs">Dinero que entra</p>
+                  <p className="text-muted text-xs">Dinero que entra</p>
                 </div>
               </div>
               <button
@@ -384,7 +397,7 @@ export default function Settings({ accounts = [], categories = [], transactions 
                 </div>
                 <div>
                   <p className="text-white font-medium">Color gastos</p>
-                  <p className="text-[#666] text-xs">Dinero que sale</p>
+                  <p className="text-muted text-xs">Dinero que sale</p>
                 </div>
               </div>
               <button
@@ -421,7 +434,7 @@ export default function Settings({ accounts = [], categories = [], transactions 
                 </div>
                 <div>
                   <p className="text-white font-medium">Color transferencias</p>
-                  <p className="text-[#666] text-xs">Movimientos entre cuentas</p>
+                  <p className="text-muted text-xs">Movimientos entre cuentas</p>
                 </div>
               </div>
               <button
@@ -456,17 +469,17 @@ export default function Settings({ accounts = [], categories = [], transactions 
           >
             <div
               className="w-11 h-11 rounded-xl flex items-center justify-center"
-              style={{ background: 'rgba(139,92,246,0.2)' }}
+              style={{ background: tint('var(--color-primary)', 20) }}
             >
-              <ImageIcon size={20} className="text-[#8b5cf6]" />
+              <ImageIcon size={20} className="text-primary" />
             </div>
             <div className="flex-1">
               <p className="text-white font-medium">Cambiar imagen</p>
-              <p className="text-white/50 text-xs">
+              <p className="text-muted text-xs">
                 {wallpaper.image ? 'Imagen personalizada' : 'Usando imagen por defecto'}
               </p>
             </div>
-            <ChevronRight size={18} className="text-[#444]" />
+            <ChevronRight size={18} className="text-faint" />
           </button>
           <input
             ref={wallpaperInputRef}
@@ -485,11 +498,11 @@ export default function Settings({ accounts = [], categories = [], transactions 
               </div>
               <div className="flex-1">
                 <p className="text-white font-medium">Brillo del fondo</p>
-                <p className="text-white/50 text-xs">{wallpaper.brightness}%</p>
+                <p className="text-muted text-xs">{wallpaper.brightness}%</p>
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <Sun size={14} className="text-white/40" />
+              <Sun size={14} className="text-muted" />
               <input
                 ref={brightnessInputRef}
                 type="range"
@@ -499,10 +512,10 @@ export default function Settings({ accounts = [], categories = [], transactions 
                 onChange={(event) => handleBrightnessPreview(event.target.value)}
                 className="flex-1 h-1.5 rounded-full appearance-none cursor-pointer"
                 style={{
-                  background: `linear-gradient(to right, #8b5cf6 ${wallpaper.brightness}%, rgba(255,255,255,0.15) ${wallpaper.brightness}%)`,
+                  background: `linear-gradient(to right, var(--color-primary) ${wallpaper.brightness}%, rgba(255,255,255,0.15) ${wallpaper.brightness}%)`,
                 }}
               />
-              <Sun size={18} className="text-white/70" />
+              <Sun size={18} className="text-soft" />
             </div>
           </div>
           {wallpaper.image && (
@@ -515,7 +528,7 @@ export default function Settings({ accounts = [], categories = [], transactions 
               </div>
               <div className="flex-1">
                 <p className="text-white font-medium">Quitar fondo personalizado</p>
-                <p className="text-white/50 text-xs">Volver a la imagen por defecto</p>
+                <p className="text-muted text-xs">Volver a la imagen por defecto</p>
               </div>
             </button>
           )}
@@ -527,14 +540,14 @@ export default function Settings({ accounts = [], categories = [], transactions 
         <p className="text-white text-xs font-semibold mb-2 uppercase tracking-wider">Extractos</p>
         <div className="card">
           <button onClick={() => setShowStatement(true)} className="w-full p-4 flex items-center gap-4 text-left">
-            <div className="w-11 h-11 bg-[#8b5cf6]/20 rounded-xl flex items-center justify-center">
-              <FileText size={20} className="text-[#8b5cf6]" />
+            <div className="w-11 h-11 bg-primary/20 rounded-xl flex items-center justify-center">
+              <FileText size={20} className="text-primary" />
             </div>
             <div className="flex-1">
               <p className="text-white font-medium">Descarga de extracto</p>
-              <p className="text-[#666] text-xs">PDF por período y cuenta</p>
+              <p className="text-muted text-xs">PDF por período y cuenta</p>
             </div>
-            <ChevronRight size={18} className="text-[#444]" />
+            <ChevronRight size={18} className="text-faint" />
           </button>
         </div>
       </div>
@@ -553,12 +566,12 @@ export default function Settings({ accounts = [], categories = [], transactions 
             </div>
             <div className="flex-1">
               <p className="text-white font-medium">Exportar Backup</p>
-              <p className="text-[#666] text-xs">Guarda una copia de todos tus datos</p>
+              <p className="text-muted text-xs">Guarda una copia de todos tus datos</p>
             </div>
             {isExporting ? (
               <div className="w-5 h-5 border-2 border-[#00d09c]/30 border-t-[#00d09c] rounded-full animate-spin" />
             ) : (
-              <ChevronRight size={18} className="text-[#444]" />
+              <ChevronRight size={18} className="text-faint" />
             )}
           </button>
           <button
@@ -571,12 +584,12 @@ export default function Settings({ accounts = [], categories = [], transactions 
             </div>
             <div className="flex-1">
               <p className="text-white font-medium">Importar Backup</p>
-              <p className="text-[#666] text-xs">Restaura desde un archivo</p>
+              <p className="text-muted text-xs">Restaura desde un archivo</p>
             </div>
             {isImporting ? (
               <div className="w-5 h-5 border-2 border-[#3b82f6]/30 border-t-[#3b82f6] rounded-full animate-spin" />
             ) : (
-              <ChevronRight size={18} className="text-[#444]" />
+              <ChevronRight size={18} className="text-faint" />
             )}
           </button>
         </div>
@@ -595,9 +608,9 @@ export default function Settings({ accounts = [], categories = [], transactions 
             </div>
             <div className="flex-1">
               <p className="text-white font-medium">Limpiar Transacciones</p>
-              <p className="text-[#666] text-xs">Elimina todos los movimientos</p>
+              <p className="text-muted text-xs">Elimina todos los movimientos</p>
             </div>
-            <ChevronRight size={18} className="text-[#444]" />
+            <ChevronRight size={18} className="text-faint" />
           </button>
         </div>
       </div>
@@ -607,19 +620,19 @@ export default function Settings({ accounts = [], categories = [], transactions 
         <p className="text-white text-xs font-semibold mb-2 uppercase tracking-wider">Información</p>
         <div className="card p-4 space-y-4">
           <div className="flex justify-between items-center">
-            <span className="text-[#666] text-sm">Versión</span>
+            <span className="text-muted text-sm">Versión</span>
             <span className="text-white font-medium">{APP_VERSION}</span>
           </div>
           <div className="flex justify-between items-center">
-            <span className="text-[#666] text-sm">Formato de datos</span>
+            <span className="text-muted text-sm">Formato de datos</span>
             <span className="text-white font-medium">{EXPORT_VERSION}</span>
           </div>
           <div className="flex justify-between items-center">
-            <span className="text-[#666] text-sm">Almacenamiento</span>
+            <span className="text-muted text-sm">Almacenamiento</span>
             <span className="text-white font-medium">IndexedDB</span>
           </div>
           <div className="flex justify-between items-center">
-            <span className="text-[#666] text-sm">Modo</span>
+            <span className="text-muted text-sm">Modo</span>
             <span className="px-2 py-1 rounded-lg bg-[#00d09c]/20 text-[#00d09c] text-xs font-medium">Offline</span>
           </div>
         </div>
@@ -629,12 +642,12 @@ export default function Settings({ accounts = [], categories = [], transactions 
       {!IS_NATIVE_APP && (
         <div className="card p-4">
           <div className="flex items-start gap-4">
-            <div className="w-11 h-11 bg-[#8b5cf6]/20 rounded-xl flex items-center justify-center shrink-0">
-              <Smartphone size={20} className="text-[#8b5cf6]" />
+            <div className="w-11 h-11 bg-primary/20 rounded-xl flex items-center justify-center shrink-0">
+              <Smartphone size={20} className="text-primary" />
             </div>
             <div>
               <p className="text-white font-medium mb-1">Instalar App</p>
-              <p className="text-[#666] text-xs leading-relaxed">
+              <p className="text-muted text-xs leading-relaxed">
                 {'Abrí el menú de Chrome (⋮) y seleccioná "Instalar app" o "Añadir a pantalla de inicio".'}
               </p>
             </div>
@@ -642,8 +655,8 @@ export default function Settings({ accounts = [], categories = [], transactions 
         </div>
       )}
 
-      <div className="bg-[#8b5cf6]/10 border border-[#8b5cf6]/20 rounded-xl p-4">
-        <p className="text-[#8b5cf6] text-sm">
+      <div className="bg-primary/10 border border-primary/20 rounded-xl p-4">
+        <p className="text-primary text-sm">
           <strong>Tip:</strong>
           {' Exportá un backup regularmente para no perder tus datos. Todo se guarda localmente en tu dispositivo.'}
         </p>

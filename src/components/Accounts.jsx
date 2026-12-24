@@ -35,6 +35,7 @@ import {
   totalsByCurrency,
 } from '../domain/money';
 import { userMessage } from '../domain/errors';
+import { alertDialog, confirmDialog } from '../ui/dialogs';
 import { ACCOUNT_TYPES, COLORS } from '../constants/colors';
 import { FormModal } from './FormModal';
 
@@ -95,7 +96,7 @@ function NewAccountForm({ onClose, onSave }) {
       onSave();
     } catch (error) {
       console.error('Error:', error);
-      alert(userMessage(error, 'Error al guardar'));
+      alertDialog(userMessage(error, 'Error al guardar'));
       setIsSaving(false);
     }
   };
@@ -104,19 +105,19 @@ function NewAccountForm({ onClose, onSave }) {
     <FormModal isOpen={true} onClose={onClose} title="Nueva cuenta" showBackArrow={true}>
       <form onSubmit={handleSubmit} className="px-5 py-6 space-y-6">
         <div>
-          <label className="text-[#888] text-sm mb-2 block">Nombre de la cuenta</label>
+          <label className="text-soft text-sm mb-2 block">Nombre de la cuenta</label>
           <input
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Ej: Mi billetera, Banco..."
-            className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-lg border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+            className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-lg border-none outline-none focus:ring-2 focus:ring-primary"
             autoFocus
           />
         </div>
 
         <div>
-          <label className="text-[#888] text-sm mb-3 block">Tipo de cuenta</label>
+          <label className="text-soft text-sm mb-3 block">Tipo de cuenta</label>
           <div className="grid grid-cols-2 gap-3">
             {ACCOUNT_TYPES.map((accountType) => {
               const Icon = accountType.icon;
@@ -129,10 +130,10 @@ function NewAccountForm({ onClose, onSave }) {
                     setType(accountType.id);
                     setColor(accountType.color);
                   }}
-                  className={`p-4 rounded-xl flex items-center gap-3 border-2 transition-all ${isSelected ? 'bg-[#8b5cf6] border-[#8b5cf6]' : 'bg-[#262626] border-[#262626]'}`}
+                  className={`p-4 rounded-xl flex items-center gap-3 border-2 transition-all ${isSelected ? 'bg-primary border-primary' : 'bg-[#262626] border-[#262626]'}`}
                 >
-                  <Icon size={24} className={isSelected ? 'text-white' : 'text-[#666]'} />
-                  <span className={`font-medium ${isSelected ? 'text-white' : 'text-[#888]'}`}>
+                  <Icon size={24} className={isSelected ? 'text-white' : 'text-muted'} />
+                  <span className={`font-medium ${isSelected ? 'text-white' : 'text-soft'}`}>
                     {accountType.label}
                   </span>
                 </button>
@@ -142,7 +143,7 @@ function NewAccountForm({ onClose, onSave }) {
         </div>
 
         <div>
-          <label className="text-[#888] text-sm mb-3 block">Moneda</label>
+          <label className="text-soft text-sm mb-3 block">Moneda</label>
           <div className="grid grid-cols-2 gap-3">
             {CURRENCY_CODES.map((code) => {
               const isSelected = currency === code;
@@ -151,21 +152,21 @@ function NewAccountForm({ onClose, onSave }) {
                   key={code}
                   type="button"
                   onClick={() => handleCurrencyChange(code)}
-                  className={`p-4 rounded-xl flex items-center gap-3 border-2 transition-all ${isSelected ? 'bg-[#8b5cf6] border-[#8b5cf6]' : 'bg-[#262626] border-[#262626]'}`}
+                  className={`p-4 rounded-xl flex items-center gap-3 border-2 transition-all ${isSelected ? 'bg-primary border-primary' : 'bg-[#262626] border-[#262626]'}`}
                 >
-                  <span className={`font-bold ${isSelected ? 'text-white' : 'text-[#666]'}`}>{currencyUnit(code)}</span>
-                  <span className={`font-medium ${isSelected ? 'text-white' : 'text-[#888]'}`}>
+                  <span className={`font-bold ${isSelected ? 'text-white' : 'text-muted'}`}>{currencyUnit(code)}</span>
+                  <span className={`font-medium ${isSelected ? 'text-white' : 'text-soft'}`}>
                     {CURRENCIES[code].name}
                   </span>
                 </button>
               );
             })}
           </div>
-          <p className="text-[#555] text-xs mt-2">No se puede cambiar después de crear la cuenta</p>
+          <p className="text-faint text-xs mt-2">No se puede cambiar después de crear la cuenta</p>
         </div>
 
         <div>
-          <label className="text-[#888] text-sm mb-2 block">Balance inicial</label>
+          <label className="text-soft text-sm mb-2 block">Balance inicial</label>
           <div className="relative">
             <input
               type="text"
@@ -173,16 +174,16 @@ function NewAccountForm({ onClose, onSave }) {
               value={formatAmountInput(balance, currency, SIGNED)}
               onChange={(e) => setBalance(e.target.value)}
               placeholder="0"
-              className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+              className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-primary"
             />
-            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] text-lg">
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-muted text-lg">
               {currencyUnit(currency)}
             </span>
           </div>
         </div>
 
         <div>
-          <label className="text-[#888] text-sm mb-3 block">Color</label>
+          <label className="text-soft text-sm mb-3 block">Color</label>
           <div className="flex gap-4 flex-wrap">
             {COLORS.map((colorOption) => (
               <button
@@ -200,7 +201,7 @@ function NewAccountForm({ onClose, onSave }) {
           <button
             type="submit"
             disabled={!name.trim() || isSaving}
-            className="w-full py-4 rounded-xl bg-[#8b5cf6] text-white font-semibold text-lg disabled:opacity-50"
+            className="w-full py-4 rounded-xl bg-primary text-white font-semibold text-lg disabled:opacity-50"
           >
             {isSaving ? 'Guardando...' : 'Crear cuenta'}
           </button>
@@ -226,7 +227,7 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, curre
 
     const allocated = parseAmountInput(amount, currency);
     if (exceedsAvailable(allocated, available)) {
-      alert(maxAvailableMessage(available, currency));
+      alertDialog(maxAvailableMessage(available, currency));
       return;
     }
 
@@ -236,7 +237,7 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, curre
       onSave();
     } catch (error) {
       console.error('Error:', error);
-      alert(userMessage(error, 'Error al guardar'));
+      alertDialog(userMessage(error, 'Error al guardar'));
       setIsSaving(false);
     }
   };
@@ -245,26 +246,26 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, curre
     <FormModal isOpen={true} onClose={onClose} title="Nueva subdivisión" showBackArrow={true}>
       <form onSubmit={handleSubmit} className="px-5 py-6 space-y-6">
         <div className="bg-[#262626] rounded-xl p-4">
-          <p className="text-[#888] text-sm">Disponible para asignar</p>
+          <p className="text-soft text-sm">Disponible para asignar</p>
           <p className="text-white text-xl font-bold">
-            {formatAmount(available, currency)} <span className="text-[#666] text-sm">{currencyUnit(currency)}</span>
+            {formatAmount(available, currency)} <span className="text-muted text-sm">{currencyUnit(currency)}</span>
           </p>
         </div>
 
         <div>
-          <label className="text-[#888] text-sm mb-2 block">Nombre</label>
+          <label className="text-soft text-sm mb-2 block">Nombre</label>
           <input
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Ej: Ahorros, Vacaciones, Emergencias..."
-            className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+            className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white border-none outline-none focus:ring-2 focus:ring-primary"
             autoFocus
           />
         </div>
 
         <div>
-          <label className="text-[#888] text-sm mb-2 block">Monto asignado</label>
+          <label className="text-soft text-sm mb-2 block">Monto asignado</label>
           <div className="relative">
             <input
               type="text"
@@ -272,16 +273,16 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, curre
               value={formatAmountInput(amount, currency)}
               onChange={(e) => setAmount(e.target.value)}
               placeholder="0"
-              className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+              className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-primary"
             />
-            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] text-lg">
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-muted text-lg">
               {currencyUnit(currency)}
             </span>
           </div>
         </div>
 
         <div>
-          <label className="text-[#888] text-sm mb-3 block">Color</label>
+          <label className="text-soft text-sm mb-3 block">Color</label>
           <div className="flex gap-4 flex-wrap">
             {COLORS.map((colorOption) => (
               <button
@@ -299,7 +300,7 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, curre
           <button
             type="submit"
             disabled={!name.trim() || isSaving}
-            className="w-full py-4 rounded-xl bg-[#8b5cf6] text-white font-semibold disabled:opacity-50"
+            className="w-full py-4 rounded-xl bg-primary text-white font-semibold disabled:opacity-50"
           >
             {isSaving ? 'Guardando...' : 'Crear subdivisión'}
           </button>
@@ -337,7 +338,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
     // o bajar el monto nunca empeora el reparto, así que solo se valida si sube.
     const available = unallocated + currentAllocated;
     if (allocated > currentAllocated && exceedsAvailable(allocated, available)) {
-      alert(maxAvailableMessage(available, currency));
+      alertDialog(maxAvailableMessage(available, currency));
       return;
     }
 
@@ -348,18 +349,18 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
       onRefresh();
     } catch (error) {
       console.error('Error:', error);
-      alert(userMessage(error, 'Error al guardar'));
+      alertDialog(userMessage(error, 'Error al guardar'));
     }
   };
 
   const handleDeleteSubaccount = async (subaccountId, subaccountName) => {
-    if (!confirm(`¿Eliminar "${subaccountName}"?`)) return;
+    if (!(await confirmDialog(`¿Eliminar "${subaccountName}"?`, { confirmLabel: 'Eliminar', isDanger: true }))) return;
     try {
       await deleteSubaccount(account.id, subaccountId);
       onRefresh();
     } catch (error) {
       console.error('Error:', error);
-      alert(userMessage(error, 'Error al eliminar'));
+      alertDialog(userMessage(error, 'Error al eliminar'));
     }
   };
 
@@ -381,7 +382,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-white font-medium line-clamp-2 break-words">{account.name}</p>
-              <p className="text-[#666] text-xs">
+              <p className="text-muted text-xs">
                 {ACCOUNT_TYPES.find((accountType) => accountType.id === account.type)?.label}
               </p>
             </div>
@@ -389,7 +390,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
               <p className={`font-semibold ${account.balance >= 0 ? 'text-white' : 'text-[#ff6b6b]'}`}>
                 {showBalance ? formatListAmount(account.balance, currency) : '••••'}
               </p>
-              <button onClick={() => onEdit(account)} className="p-2 text-[#8b5cf6]">
+              <button onClick={() => onEdit(account)} className="p-2 text-primary">
                 <PenLine size={16} />
               </button>
               {account.type !== CASH_TYPE && (
@@ -419,7 +420,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
 
           <button
             onClick={() => setIsExpanded(!isExpanded)}
-            className="w-full mt-3 flex items-center justify-center gap-2 text-[#888] text-sm py-2"
+            className="w-full mt-3 flex items-center justify-center gap-2 text-soft text-sm py-2"
           >
             <Layers size={16} />
             {subaccounts.length > 0
@@ -453,7 +454,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                           placeholder="Monto"
                           className="w-full bg-[#262626] rounded-lg px-3 py-2 text-sm text-white"
                         />
-                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[#666] text-xs">
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-muted text-xs">
                           {currencyUnit(currency)}
                         </span>
                       </div>
@@ -465,7 +466,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                       </button>
                       <button
                         onClick={() => setEditingSubaccountId(null)}
-                        className="p-2 text-[#666] bg-[#262626] rounded-lg"
+                        className="p-2 text-muted bg-[#262626] rounded-lg"
                       >
                         <X size={16} />
                       </button>
@@ -482,7 +483,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                     </span>
                     <button
                       onClick={() => startEditingSubaccount(sub)}
-                      className="p-1.5 text-[#8b5cf6]"
+                      className="p-1.5 text-primary"
                     >
                       <PenLine size={14} />
                     </button>
@@ -501,9 +502,9 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
               <div className="flex items-center gap-3 py-3 border-b border-[#262626]">
                 <div className="w-3 h-3 rounded-full shrink-0 bg-[#444]" />
                 <div className="flex-1">
-                  <p className="text-[#888] text-sm">Sin asignar</p>
+                  <p className="text-soft text-sm">Sin asignar</p>
                 </div>
-                <span className="text-[#888] text-sm">
+                <span className="text-soft text-sm">
                   {showBalance ? formatListAmount(unallocated, currency) : '••••'}
                 </span>
               </div>
@@ -511,7 +512,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
 
             <button
               onClick={() => setShowNewSubaccount(true)}
-              className="w-full mt-3 py-3 flex items-center justify-center gap-2 text-[#8b5cf6] bg-[#262626] rounded-xl"
+              className="w-full mt-3 py-3 flex items-center justify-center gap-2 text-primary bg-[#262626] rounded-xl"
             >
               <Plus size={18} />
               <span className="font-medium text-sm">Nueva subdivisión</span>
@@ -540,12 +541,12 @@ function ReadOnlyAccountType({ typeId }) {
   const Icon = accountType?.icon || Wallet;
   return (
     <div>
-      <label className="text-[#888] text-sm mb-2 block">Tipo de cuenta</label>
+      <label className="text-soft text-sm mb-2 block">Tipo de cuenta</label>
       <div className="w-full bg-[#262626] rounded-xl px-4 py-4 flex items-center gap-3">
-        <Icon size={24} className="text-[#666]" />
+        <Icon size={24} className="text-muted" />
         <span className="text-white text-lg">{accountType?.label}</span>
       </div>
-      <p className="text-[#555] text-xs mt-2">El tipo de la cuenta de efectivo no se puede cambiar</p>
+      <p className="text-faint text-xs mt-2">El tipo de la cuenta de efectivo no se puede cambiar</p>
     </div>
   );
 }
@@ -580,7 +581,7 @@ function EditAccountForm({ account, onClose, onSave }) {
       onSave();
     } catch (error) {
       console.error('Error:', error);
-      alert(userMessage(error, 'Error al guardar'));
+      alertDialog(userMessage(error, 'Error al guardar'));
       setIsSaving(false);
     }
   };
@@ -589,12 +590,12 @@ function EditAccountForm({ account, onClose, onSave }) {
     <FormModal isOpen={true} onClose={onClose} title="Editar cuenta" showBackArrow={true}>
       <form onSubmit={handleSubmit} className="px-5 py-6 space-y-6">
         <div>
-          <label className="text-[#888] text-sm mb-2 block">Nombre de la cuenta</label>
+          <label className="text-soft text-sm mb-2 block">Nombre de la cuenta</label>
           <input
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-lg border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+            className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-lg border-none outline-none focus:ring-2 focus:ring-primary"
             autoFocus
           />
         </div>
@@ -603,7 +604,7 @@ function EditAccountForm({ account, onClose, onSave }) {
           <ReadOnlyAccountType typeId={account.type} />
         ) : (
           <div>
-            <label className="text-[#888] text-sm mb-3 block">Tipo de cuenta</label>
+            <label className="text-soft text-sm mb-3 block">Tipo de cuenta</label>
             <div className="grid grid-cols-2 gap-3">
               {selectableTypes.map((accountType) => {
                 const Icon = accountType.icon;
@@ -613,10 +614,10 @@ function EditAccountForm({ account, onClose, onSave }) {
                     key={accountType.id}
                     type="button"
                     onClick={() => setType(accountType.id)}
-                    className={`p-4 rounded-xl flex items-center gap-3 border-2 transition-all ${isSelected ? 'bg-[#8b5cf6] border-[#8b5cf6]' : 'bg-[#262626] border-[#262626]'}`}
+                    className={`p-4 rounded-xl flex items-center gap-3 border-2 transition-all ${isSelected ? 'bg-primary border-primary' : 'bg-[#262626] border-[#262626]'}`}
                   >
-                    <Icon size={24} className={isSelected ? 'text-white' : 'text-[#666]'} />
-                    <span className={`font-medium ${isSelected ? 'text-white' : 'text-[#888]'}`}>
+                    <Icon size={24} className={isSelected ? 'text-white' : 'text-muted'} />
+                    <span className={`font-medium ${isSelected ? 'text-white' : 'text-soft'}`}>
                       {accountType.label}
                     </span>
                   </button>
@@ -627,32 +628,32 @@ function EditAccountForm({ account, onClose, onSave }) {
         )}
 
         <div>
-          <label className="text-[#888] text-sm mb-2 block">Moneda</label>
+          <label className="text-soft text-sm mb-2 block">Moneda</label>
           <div className="w-full bg-[#262626] rounded-xl px-4 py-4 flex items-center justify-between">
             <span className="text-white text-lg">{CURRENCIES[currency].name}</span>
-            <span className="text-[#666] text-lg">{currencyUnit(currency)}</span>
+            <span className="text-muted text-lg">{currencyUnit(currency)}</span>
           </div>
-          <p className="text-[#555] text-xs mt-2">La moneda de una cuenta no se puede cambiar</p>
+          <p className="text-faint text-xs mt-2">La moneda de una cuenta no se puede cambiar</p>
         </div>
 
         <div>
-          <label className="text-[#888] text-sm mb-2 block">Balance actual</label>
+          <label className="text-soft text-sm mb-2 block">Balance actual</label>
           <div className="relative">
             <input
               type="text"
               inputMode={amountInputMode(currency)}
               value={formatAmountInput(balance, currency, SIGNED)}
               onChange={(e) => setBalance(e.target.value)}
-              className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+              className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-primary"
             />
-            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] text-lg">
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-muted text-lg">
               {currencyUnit(currency)}
             </span>
           </div>
         </div>
 
         <div>
-          <label className="text-[#888] text-sm mb-3 block">Color</label>
+          <label className="text-soft text-sm mb-3 block">Color</label>
           <div className="flex gap-4 flex-wrap">
             {COLORS.map((colorOption) => (
               <button
@@ -677,7 +678,7 @@ function EditAccountForm({ account, onClose, onSave }) {
           <button
             type="submit"
             disabled={!name.trim() || isSaving}
-            className="flex-1 py-4 rounded-xl bg-[#8b5cf6] text-white font-semibold disabled:opacity-50"
+            className="flex-1 py-4 rounded-xl bg-primary text-white font-semibold disabled:opacity-50"
           >
             {isSaving ? 'Guardando...' : 'Guardar'}
           </button>
@@ -697,13 +698,13 @@ export default function Accounts({ accounts, onRefresh, showBalance, toggleBalan
   const totalCurrencies = CURRENCY_CODES.filter((code) => totals[code] !== undefined);
 
   const handleDelete = async (account) => {
-    if (!confirm(`¿Eliminar "${account.name}"?`)) return;
+    if (!(await confirmDialog(`¿Eliminar "${account.name}"?`, { confirmLabel: 'Eliminar', isDanger: true }))) return;
     try {
       await deleteAccount(account.id);
       onRefresh();
     } catch (error) {
       console.error('Error:', error);
-      alert(userMessage(error, 'Error al eliminar'));
+      alertDialog(userMessage(error, 'Error al eliminar'));
     }
   };
 
@@ -727,14 +728,14 @@ export default function Accounts({ accounts, onRefresh, showBalance, toggleBalan
         <div className="pt-2">
           <div className="flex items-center justify-between mb-1">
             <p className="text-white text-lg font-semibold">Total en cuentas</p>
-            <button onClick={toggleBalance} className="p-2 -mr-2 text-[#666]">
+            <button onClick={toggleBalance} className="icon-over-wallpaper p-2 -mr-2 text-backdrop">
               {showBalance ? <Eye size={20} /> : <EyeOff size={20} />}
             </button>
           </div>
           {totalCurrencies.map((code) => (
             <p key={code} className="text-white text-3xl font-bold tracking-tight">
               {showBalance ? formatAmount(totals[code], code) : '••••••••'}{' '}
-              <span className="text-lg text-white/50">{currencyUnit(code)}</span>
+              <span className="text-lg text-backdrop">{currencyUnit(code)}</span>
             </p>
           ))}
         </div>
@@ -756,7 +757,7 @@ export default function Accounts({ accounts, onRefresh, showBalance, toggleBalan
 
         <button
           onClick={() => setShowNewAccount(true)}
-          className="w-full bg-[#1a1a1a] rounded-xl p-4 flex items-center justify-center gap-3 text-[#8b5cf6]"
+          className="w-full bg-[#1a1a1a] rounded-xl p-4 flex items-center justify-center gap-3 text-primary"
         >
           <Plus size={22} />
           <span className="font-medium">Agregar cuenta</span>

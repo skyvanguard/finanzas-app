@@ -14,6 +14,7 @@ import { getMonthlyStats } from '../db/database';
 import { FROM_SIDE, TO_SIDE, displayAccountName } from '../domain/accountNames';
 import { getCategoryName } from '../utils/dataHelpers';
 import { formatDate, getCurrentMonthName, getDaysUntil } from '../utils/dateHelpers';
+import { typeIconBackground, typeTextClass } from '../ui/typeStyles';
 import {
   CURRENCY_CODES,
   DEFAULT_CURRENCY,
@@ -107,7 +108,7 @@ export default function Dashboard({
       <div className="pt-2">
         <div className="flex items-center justify-between mb-1">
           <p className="text-white text-lg font-semibold">Balance total</p>
-          <button onClick={toggleBalance} className="p-2 -mr-2 text-[#666]">
+          <button onClick={toggleBalance} className="icon-over-wallpaper p-2 -mr-2 text-backdrop">
             {showBalance ? <Eye size={20} /> : <EyeOff size={20} />}
           </button>
         </div>
@@ -116,7 +117,7 @@ export default function Dashboard({
             {showBalance ? (
               <>
                 <span className="text-white text-3xl font-bold tracking-tight">{formatAmount(totals[code], code)}</span>
-                <span className="text-white/50 text-base">{currencyUnit(code)}</span>
+                <span className="text-backdrop text-base">{currencyUnit(code)}</span>
               </>
             ) : (
               <span className="text-white text-3xl font-bold">••••••••</span>
@@ -130,14 +131,14 @@ export default function Dashboard({
         <div className="flex gap-2">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 mb-1">
-              <div className="w-2 h-2 rounded-full bg-[#00d09c] shrink-0" />
-              <span className="text-[#888] text-xs">Ingresos</span>
+              <div className="w-2 h-2 rounded-full bg-income shrink-0" />
+              <span className="text-soft text-xs">Ingresos</span>
             </div>
-            <p className="text-[#00d09c] font-bold text-base truncate">
+            <p className="text-income font-bold text-base truncate">
               {showBalance ? formatAmount(mainStats.income, DEFAULT_CURRENCY) : '••••'}
             </p>
             {otherStats.map(({ currency, totals: monthTotals }) => (
-              <p key={currency} className="text-[#00d09c] font-bold text-sm truncate">
+              <p key={currency} className="text-income font-bold text-sm truncate">
                 {showBalance ? formatListAmount(monthTotals.income, currency) : '••••'}
               </p>
             ))}
@@ -145,14 +146,14 @@ export default function Dashboard({
           <div className="w-px bg-[#2a2a2a] shrink-0" />
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 mb-1">
-              <div className="w-2 h-2 rounded-full bg-[#ff6b6b] shrink-0" />
-              <span className="text-[#888] text-xs">Gastos</span>
+              <div className="w-2 h-2 rounded-full bg-expense shrink-0" />
+              <span className="text-soft text-xs">Gastos</span>
             </div>
-            <p className="text-[#ff6b6b] font-bold text-base truncate">
+            <p className="text-expense font-bold text-base truncate">
               {showBalance ? formatAmount(mainStats.expenses, DEFAULT_CURRENCY) : '••••'}
             </p>
             {otherStats.map(({ currency, totals: monthTotals }) => (
-              <p key={currency} className="text-[#ff6b6b] font-bold text-sm truncate">
+              <p key={currency} className="text-expense font-bold text-sm truncate">
                 {showBalance ? formatListAmount(monthTotals.expenses, currency) : '••••'}
               </p>
             ))}
@@ -160,8 +161,8 @@ export default function Dashboard({
           <div className="w-px bg-[#2a2a2a] shrink-0" />
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 mb-1">
-              <div className="w-2 h-2 rounded-full bg-[#8b5cf6] shrink-0" />
-              <span className="text-[#888] text-xs">Balance</span>
+              <div className="w-2 h-2 rounded-full bg-primary shrink-0" />
+              <span className="text-soft text-xs">Balance</span>
             </div>
             <p className={`font-bold text-base truncate ${mainStats.balance >= 0 ? 'text-white' : 'text-[#ff6b6b]'}`}>
               {showBalance ? formatAmount(mainStats.balance, DEFAULT_CURRENCY) : '••••'}
@@ -193,18 +194,18 @@ export default function Dashboard({
                         className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
                         style={{ background: isUrgent ? 'rgba(255,107,107,0.2)' : 'rgba(255,255,255,0.08)' }}
                       >
-                        <CreditCard size={16} className={isUrgent ? 'text-[#ff6b6b]' : 'text-[#666]'} />
+                        <CreditCard size={16} className={isUrgent ? 'text-[#ff6b6b]' : 'text-muted'} />
                       </div>
                       <div className="min-w-0">
                         <p className="text-white text-sm font-medium truncate">{loan.name}</p>
-                        <p className="text-white/50 text-xs">
+                        <p className="text-muted text-xs">
                           Cuota {loan.paidInstallments + 1}/{loan.totalInstallments} • Día {loan.dueDay}
                         </p>
                       </div>
                     </div>
                     <div className="text-right shrink-0">
                       <p className="text-white font-semibold text-sm">{showBalance ? formatListAmount(loan.monthlyPayment, currencyOf(loan)) : '••••'}</p>
-                      <p className={`text-xs ${isUrgent ? 'text-[#ff6b6b]' : 'text-white/50'}`}>
+                      <p className={`text-xs ${isUrgent ? 'text-[#ff6b6b]' : 'text-muted'}`}>
                         {daysUntil === 0 ? '¡Hoy!' : `${daysUntil}d`}
                       </p>
                     </div>
@@ -240,7 +241,7 @@ export default function Dashboard({
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-white text-sm font-medium truncate">{account.name}</p>
-                    <p className="text-white/50 text-xs">{typeLabel}</p>
+                    <p className="text-muted text-xs">{typeLabel}</p>
                   </div>
                   <p className={`text-sm font-semibold shrink-0 ${account.balance >= 0 ? 'text-white' : 'text-[#ff6b6b]'}`}>
                     {showBalance ? formatListAmount(account.balance, currencyOf(account)) : '••••'}
@@ -258,16 +259,8 @@ export default function Dashboard({
           <div className="bg-[#1a1a1a] rounded-2xl divide-y divide-[#262626]">
             {currentMonthTransactions.map((transaction) => {
               const isTransfer = transaction.type === 'transfer';
-              const iconBackground = isTransfer
-                ? '#8b5cf615'
-                : transaction.type === 'income'
-                  ? '#00d09c15'
-                  : '#ff6b6b15';
-              const amountColor = isTransfer
-                ? 'text-[#8b5cf6]'
-                : transaction.type === 'income'
-                  ? 'text-[#00d09c]'
-                  : 'text-[#ff6b6b]';
+              const iconBackground = typeIconBackground(transaction.type);
+              const amountColor = typeTextClass(transaction.type);
               return (
                 <div key={transaction.id} className="p-3 flex items-center gap-3">
                   <div
@@ -275,11 +268,11 @@ export default function Dashboard({
                     style={{ background: iconBackground }}
                   >
                     {isTransfer ? (
-                      <ArrowLeftRight size={16} className="text-[#8b5cf6]" />
+                      <ArrowLeftRight size={16} className="text-transfer" />
                     ) : transaction.type === 'income' ? (
-                      <TrendingUp size={16} className="text-[#00d09c]" />
+                      <TrendingUp size={16} className="text-income" />
                     ) : (
-                      <TrendingDown size={16} className="text-[#ff6b6b]" />
+                      <TrendingDown size={16} className="text-expense" />
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
@@ -288,7 +281,7 @@ export default function Dashboard({
                         getCategoryName(categories, transaction.categoryId) ||
                         (isTransfer ? 'Transferencia' : 'Sin descripción')}
                     </p>
-                    <p className="text-[#666] text-xs">
+                    <p className="text-muted text-xs">
                       {isTransfer
                         ? `${displayAccountName(transaction, accounts, FROM_SIDE)} → ${displayAccountName(transaction, accounts, TO_SIDE)}`
                         : formatDate(transaction.date)}
@@ -309,10 +302,10 @@ export default function Dashboard({
       {currentMonthTransactions.length === 0 && accounts.length <= 1 && (
         <div className="bg-[#1a1a1a] rounded-2xl p-8 text-center">
           <div className="w-16 h-16 rounded-2xl bg-[#262626] flex items-center justify-center mx-auto mb-4">
-            <Wallet size={32} className="text-[#444]" />
+            <Wallet size={32} className="text-faint" />
           </div>
           <p className="text-white font-medium mb-1">¡Empezá a registrar!</p>
-          <p className="text-[#666] text-sm">Tocá el botón + para agregar tu primer movimiento</p>
+          <p className="text-muted text-sm">Tocá el botón + para agregar tu primer movimiento</p>
         </div>
       )}
     </div>

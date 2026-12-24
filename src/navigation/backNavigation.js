@@ -30,6 +30,8 @@ import {
 export const SETTLE_MS = 150;
 // Un retroceso propio (`history.go`) que no avisa en este tiempo se da por perdido.
 export const TRAVERSAL_TIMEOUT_MS = 1000;
+// Un turno del navegador: alcanza para que React desmonte la capa recién cerrada.
+export const NEXT_TURN_MS = 0;
 
 /**
  * @param {{
@@ -50,10 +52,21 @@ export function createBackNavigation(env) {
   let traversalTimer = null;
   // Distinto de null mientras se espera que React cierre lo que pidió Atrás.
   let settleTimer = null;
+  // Quienes esperan a que el historial quede quieto (`whenSettled`).
+  let settledWaiters = [];
 
   const appState = () => ({ overlayCount: overlays.length, currentView: view });
 
-  const syncHistory = ({ canTraverse = true } = {}) => {
+  const isSettled = () => !isSyncQueued && traversalTimer === null && settleTimer === null;
+
+  const notifyIfSettled = () => {
+    if (settledWaiters.length === 0 || !isSettled()) return;
+    const waiters = settledWaiters;
+    settledWaiters = [];
+    waiters.forEach((resolve) => resolve());
+  };
+
+  const alignHistory = ({ canTraverse = true } = {}) => {
     // Con un retroceso en curso, o con capas a medio cerrar, todavía no se sabe
     // dónde van a quedar el historial y la app: se compara cuando terminen.
     if (traversalTimer !== null || settleTimer !== null) return;
@@ -75,6 +88,13 @@ export function createBackNavigation(env) {
     }
     traversalTimer = env.setTimer(handleLostTraversal, TRAVERSAL_TIMEOUT_MS);
     history.go(plan.delta);
+  };
+
+  // Toda comparación pasa por acá: es el único momento en que el historial
+  // puede haber quedado quieto.
+  const syncHistory = (options) => {
+    alignHistory(options);
+    notifyIfSettled();
   };
 
   // Varios cambios seguidos (por ejemplo el doble montaje de StrictMode) se
@@ -202,6 +222,23 @@ export function createBackNavigation(env) {
         overlays = overlays.filter((item) => item !== overlay);
         queueSync();
       };
+    },
+
+    /**
+     * Se cumple cuando el historial quedó a la altura de la app: sin
+     * comparaciones pendientes ni retrocesos en curso. Hay que esperarlo antes
+     * de recargar la página: cerrar una capa retrocede una entrada, y un
+     * retroceso en curso cancela la recarga. Antes de mirar deja pasar un
+     * turno, para que React llegue a desmontar la capa que se acaba de cerrar.
+     * @returns {Promise<void>}
+     */
+    whenSettled() {
+      return new Promise((resolve) => {
+        env.setTimer(() => {
+          settledWaiters = [...settledWaiters, resolve];
+          notifyIfSettled();
+        }, NEXT_TURN_MS);
+      });
     },
 
     /**

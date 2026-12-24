@@ -1,29 +1,49 @@
 @import "tailwindcss";
 
-:root {
-  /* Colores del tema (personalizables) */
+/* Colores con nombre. Cada uno genera sus utilidades: bg-primary, text-muted,
+   focus:ring-primary, bg-income/20... Van en `static` para que las variables
+   existan aunque ninguna utilidad las use. */
+@theme static {
+  /* Colores del tema. El usuario los cambia en Ajustes: FinancesProvider pisa
+     estas variables en <html>, así que todo lo que las usa sigue al tema.
+     En los componentes van siempre por nombre, nunca como #8b5cf6. */
   --color-primary: #8b5cf6;
   --color-income: #00d09c;
   --color-expense: #ff6b6b;
   --color-transfer: #8b5cf6;
 
+  /* Texto secundario: blanco translúcido en tres niveles. Las tarjetas dejan ver
+     el fondo de pantalla, y un gris fijo (#666) se pierde sobre un fondo claro. */
+  --color-soft: rgb(255 255 255 / 0.78);
+  --color-muted: rgb(255 255 255 / 0.64);
+  --color-faint: rgb(255 255 255 / 0.46);
+  /* Texto secundario apoyado directamente sobre el fondo de pantalla, sin
+     tarjeta detrás (contadores, subtítulos de cada vista): casi blanco, porque
+     un blanco translúcido desaparece sobre una imagen clara. */
+  --color-backdrop: rgb(255 255 255 / 0.92);
+}
+
+:root {
   /* Colores derivados */
   --primary: var(--color-primary);
-  --primary-dark: #7c3aed;
   --success: var(--color-income);
   --danger: var(--color-expense);
   --warning: #fbbf24;
 
+  /* Cuánto más opacas van las superficies cuando el fondo de pantalla está más
+     brillante que lo normal (0 a 0.1). Lo pone App según el brillo elegido. */
+  --surface-boost: 0;
+
   /* Fondos (translúcidos para dejar ver el fondo de pantalla) */
   --bg-primary: rgba(18, 18, 18, 0.7);
   --bg-secondary: rgba(26, 26, 26, 0.75);
-  --bg-card: rgba(31, 31, 31, 0.75);
-  --bg-elevated: rgba(38, 38, 38, 0.8);
+  --bg-card: rgba(31, 31, 31, calc(0.75 + var(--surface-boost)));
+  --bg-elevated: rgba(38, 38, 38, calc(0.8 + var(--surface-boost)));
 
   /* Texto */
   --text-primary: #ffffff;
   --text-secondary: #a0a0a0;
-  --text-muted: #666666;
+  --text-muted: #8c8c8c;
 }
 
 /* El reset de márgenes y box-sizing lo hace el preflight de Tailwind (capa base).
@@ -90,6 +110,20 @@
 
   .safe-area-bottom {
     padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* Texto apoyado directamente sobre el fondo de pantalla (títulos, encabezados
+     de sección, contadores): una sombra suave lo separa de una imagen clara.
+     Se hereda, y dentro de las tarjetas oscuras no se nota. */
+  .over-wallpaper {
+    text-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.85),
+      0 0 10px rgba(0, 0, 0, 0.6);
+  }
+
+  /* Lo mismo para un ícono suelto sobre el fondo: un SVG no lleva text-shadow. */
+  .icon-over-wallpaper {
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85));
   }
 
   .card {
@@ -174,8 +208,20 @@
     height: 56px;
     border-radius: 16px;
     background: var(--primary);
-    box-shadow: 0 4px 20px rgba(139, 92, 246, 0.4);
-    transition: all 0.2s;
+    box-shadow: 0 4px 20px color-mix(in srgb, var(--primary) 40%, transparent);
+    /* Pegado a la barra de navegación (4rem), para tapar lo menos posible. */
+    bottom: calc(4rem + 1rem + env(safe-area-inset-bottom));
+    transition:
+      translate 0.25s ease,
+      opacity 0.2s ease,
+      transform 0.2s;
+  }
+
+  /* Al bajar por la lista se esconde detrás de la barra (ver useHideOnScroll). */
+  .fab-nu-hidden {
+    translate: 0 6rem;
+    opacity: 0;
+    pointer-events: none;
   }
 
   .fab-nu:active {
@@ -199,6 +245,27 @@
     background: rgba(0, 0, 0, 0.85);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
+  }
+
+  /* Diálogo de confirmación o aviso (DialogHost): opaco, para leerlo siempre. */
+  .dialog-nu {
+    background: #1f1f1f;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 24px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  }
+
+  .dialog-nu-button {
+    padding: 14px 12px;
+    border-radius: 14px;
+    transition:
+      transform 0.15s,
+      opacity 0.15s;
+  }
+
+  .dialog-nu-button:active {
+    transform: scale(0.97);
+    opacity: 0.9;
   }
 
   .balance-display {

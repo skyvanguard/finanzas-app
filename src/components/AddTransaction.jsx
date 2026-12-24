@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowLeftRight, ChevronDown, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { addTransaction, addTransfer } from '../db/database';
 import { userMessage } from '../domain/errors';
+import { alertDialog } from '../ui/dialogs';
 import {
   CURRENCIES,
   DEFAULT_CURRENCY,
@@ -128,7 +129,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
     if (!hasAmount || !accountId || hasNoCompatibleDestination) return;
 
     if (isTransfer && Number(accountId) === Number(toAccountId)) {
-      alert('Las cuentas deben ser diferentes');
+      alertDialog('Las cuentas deben ser diferentes');
       return;
     }
 
@@ -137,7 +138,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
       await saveMovement();
     } catch (error) {
       console.error('Error al guardar el movimiento:', error);
-      alert(userMessage(error, 'Error al guardar'));
+      alertDialog(userMessage(error, 'Error al guardar'));
       setIsSaving(false);
       return;
     }
@@ -204,7 +205,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
           <button
             type="button"
             onClick={() => handleTypeChange('expense')}
-            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium transition-all text-sm ${type === 'expense' ? 'bg-[#ff6b6b] text-white' : 'bg-[#262626] text-[#666]'}`}
+            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium transition-all text-sm ${type === 'expense' ? 'bg-expense text-white' : 'bg-[#262626] text-muted'}`}
           >
             <TrendingDown size={18} />
             Gasto
@@ -212,7 +213,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
           <button
             type="button"
             onClick={() => handleTypeChange('income')}
-            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium transition-all text-sm ${type === 'income' ? 'bg-[#00d09c] text-white' : 'bg-[#262626] text-[#666]'}`}
+            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium transition-all text-sm ${type === 'income' ? 'bg-income text-white' : 'bg-[#262626] text-muted'}`}
           >
             <TrendingUp size={18} />
             Ingreso
@@ -220,7 +221,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
           <button
             type="button"
             onClick={() => handleTypeChange('transfer')}
-            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium transition-all text-sm ${type === 'transfer' ? 'bg-[#8b5cf6] text-white' : 'bg-[#262626] text-[#666]'}`}
+            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium transition-all text-sm ${type === 'transfer' ? 'bg-transfer text-white' : 'bg-[#262626] text-muted'}`}
           >
             <ArrowLeftRight size={18} />
             Transferir
@@ -228,7 +229,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
         </div>
 
         <div>
-          <label className="text-[#666] text-sm mb-2 block">Monto *</label>
+          <label className="text-muted text-sm mb-2 block">Monto *</label>
           <div className="relative">
             <input
               type="text"
@@ -236,17 +237,17 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
               value={formatAmountInput(amount, currency)}
               onChange={handleAmountChange}
               placeholder="0"
-              className="w-full bg-[#262626] rounded-xl px-4 py-4 text-2xl font-bold text-center text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+              className="w-full bg-[#262626] rounded-xl px-4 py-4 text-2xl font-bold text-center text-white border-none outline-none focus:ring-2 focus:ring-primary"
               required
             />
-            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] text-lg">{currencyUnit(currency)}</span>
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-muted text-lg">{currencyUnit(currency)}</span>
           </div>
         </div>
 
         {isTransfer ? (
           <>
             <div>
-              <label className="text-[#666] text-sm mb-2 block">Desde *</label>
+              <label className="text-muted text-sm mb-2 block">Desde *</label>
               <div className="relative">
                 <select
                   value={accountId}
@@ -262,14 +263,14 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                 </select>
                 <ChevronDown
                   size={18}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
+                  className="absolute right-4 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
                 />
               </div>
             </div>
 
             {sourceSubaccounts.length > 0 && (
               <div>
-                <label className="text-[#666] text-sm mb-2 block">Subdivisión origen</label>
+                <label className="text-muted text-sm mb-2 block">Subdivisión origen</label>
                 <div className="relative">
                   <select
                     value={fromSubaccountId}
@@ -285,14 +286,14 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                   </select>
                   <ChevronDown
                     size={18}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
                   />
                 </div>
               </div>
             )}
 
             <div>
-              <label className="text-[#666] text-sm mb-2 block">Hacia *</label>
+              <label className="text-muted text-sm mb-2 block">Hacia *</label>
               <div className="relative">
                 <select
                   value={toAccountId}
@@ -308,7 +309,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                 </select>
                 <ChevronDown
                   size={18}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
+                  className="absolute right-4 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
                 />
               </div>
               {hasNoCompatibleDestination && (
@@ -321,7 +322,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
 
             {toSubaccounts.length > 0 && (
               <div>
-                <label className="text-[#666] text-sm mb-2 block">Subdivisión destino</label>
+                <label className="text-muted text-sm mb-2 block">Subdivisión destino</label>
                 <div className="relative">
                   <select
                     value={toSubaccountId}
@@ -337,7 +338,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                   </select>
                   <ChevronDown
                     size={18}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
                   />
                 </div>
               </div>
@@ -346,7 +347,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
         ) : (
           <>
             <div>
-              <label className="text-[#666] text-sm mb-2 block">Cuenta *</label>
+              <label className="text-muted text-sm mb-2 block">Cuenta *</label>
               <div className="relative">
                 <select
                   value={accountId}
@@ -362,14 +363,14 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                 </select>
                 <ChevronDown
                   size={18}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
+                  className="absolute right-4 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
                 />
               </div>
             </div>
 
             {sourceSubaccounts.length > 0 && (
               <div>
-                <label className="text-[#666] text-sm mb-2 block">Subdivisión</label>
+                <label className="text-muted text-sm mb-2 block">Subdivisión</label>
                 <div className="relative">
                   <select
                     value={subaccountId}
@@ -385,7 +386,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                   </select>
                   <ChevronDown
                     size={18}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
                   />
                 </div>
               </div>
@@ -395,7 +396,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
 
         {!isTransfer && (
           <div>
-            <label className="text-[#666] text-sm mb-2 block">Categoría</label>
+            <label className="text-muted text-sm mb-2 block">Categoría</label>
             <button
               type="button"
               onClick={() => setShowCategoryPicker(true)}
@@ -412,26 +413,26 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                   <span className="text-white">{selectedCategory.name}</span>
                 </div>
               ) : (
-                <span className="text-[#666]">Seleccionar categoría</span>
+                <span className="text-muted">Seleccionar categoría</span>
               )}
-              <ChevronDown size={18} className="text-[#666]" />
+              <ChevronDown size={18} className="text-muted" />
             </button>
           </div>
         )}
 
         <div>
-          <label className="text-[#666] text-sm mb-2 block">Descripción</label>
+          <label className="text-muted text-sm mb-2 block">Descripción</label>
           <input
             type="text"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder={isTransfer ? 'Ej: Distribución salario...' : 'Ej: Compras del super...'}
-            className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+            className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white border-none outline-none focus:ring-2 focus:ring-primary"
           />
         </div>
 
         <div>
-          <label className="text-[#666] text-sm mb-2 block">Fecha</label>
+          <label className="text-muted text-sm mb-2 block">Fecha</label>
           <input
             type="date"
             value={date}
@@ -452,7 +453,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
           <button
             type="submit"
             disabled={isSaving || !hasAmount || hasNoCompatibleDestination}
-            className={`flex-1 py-4 rounded-xl font-semibold text-white transition-all disabled:opacity-50 ${type === 'expense' ? 'bg-[#ff6b6b]' : type === 'income' ? 'bg-[#00d09c]' : 'bg-[#8b5cf6]'}`}
+            className={`flex-1 py-4 rounded-xl font-semibold text-white transition-all disabled:opacity-50 ${type === 'expense' ? 'bg-expense' : type === 'income' ? 'bg-income' : 'bg-transfer'}`}
           >
             {isSaving ? 'Guardando...' : isTransfer ? 'Transferir' : 'Guardar'}
           </button>
@@ -465,7 +466,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
           <div className="bg-[#1a1a1a] pt-12 pb-4 px-5 border-b border-[#2a2a2a]">
             <div className="flex items-center justify-between">
               <h3 className="text-white text-xl font-semibold">Categoría</h3>
-              <button onClick={() => setShowCategoryPicker(false)} className="p-2 text-[#666]">
+              <button onClick={() => setShowCategoryPicker(false)} className="p-2 text-muted">
                 <X size={24} />
               </button>
             </div>
@@ -477,7 +478,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                   key={category.id}
                   type="button"
                   onClick={() => handleSelectCategory(category)}
-                  className={`p-4 rounded-xl text-left transition-all ${categoryId === category.id.toString() ? 'bg-[#8b5cf6]/20 border-2 border-[#8b5cf6]' : 'bg-[#262626] border-2 border-transparent'}`}
+                  className={`p-4 rounded-xl text-left transition-all ${categoryId === category.id.toString() ? 'bg-primary/20 border-2 border-primary' : 'bg-[#262626] border-2 border-transparent'}`}
                 >
                   <div
                     className="w-10 h-10 rounded-xl flex items-center justify-center mb-2"
@@ -487,7 +488,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                   </div>
                   <p className="text-white font-medium text-sm">{category.name}</p>
                   {hasDefaultAmount(category) && (
-                    <span className="text-xs text-[#8b5cf6]">{formatAmount(category.defaultAmount)} Gs</span>
+                    <span className="text-xs text-primary">{formatAmount(category.defaultAmount)} Gs</span>
                   )}
                 </button>
               ))}
@@ -498,7 +499,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
                 setCategoryId('');
                 setShowCategoryPicker(false);
               }}
-              className="w-full mt-4 py-3 bg-[#262626] rounded-xl text-[#666]"
+              className="w-full mt-4 py-3 bg-[#262626] rounded-xl text-muted"
             >
               Sin categoría
             </button>

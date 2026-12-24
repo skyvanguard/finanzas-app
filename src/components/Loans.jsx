@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { addLoan, deleteLoan, editLoan, payLoanInstallment } from '../db/database';
 import { userMessage } from '../domain/errors';
+import { alertDialog, confirmDialog } from '../ui/dialogs';
 import { getAccountName } from '../utils/dataHelpers';
 import { getDaysUntil } from '../utils/dateHelpers';
 import {
@@ -194,7 +195,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
       onRefresh();
     } catch (error) {
       console.error('Error al registrar la cuota:', error);
-      alert(userMessage(error, 'Error al procesar'));
+      alertDialog(userMessage(error, 'Error al procesar'));
     } finally {
       setProcessingId(null);
     }
@@ -208,7 +209,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
     if (isSaving) return null;
     const { error, data } = validateLoanForm(formData, accounts, originalLoan);
     if (error) {
-      alert(error);
+      alertDialog(error);
       return null;
     }
     setIsSaving(true);
@@ -216,7 +217,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
       return { result: await save(data) };
     } catch (saveError) {
       console.error('Error al guardar el préstamo:', saveError);
-      alert(userMessage(saveError, 'Error al guardar'));
+      alertDialog(userMessage(saveError, 'Error al guardar'));
       return null;
     } finally {
       setIsSaving(false);
@@ -241,7 +242,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
     if (!outcome) return;
     // editLoan devuelve null si el préstamo ya no existe: reintentar no sirve, así
     // que se avisa, se cierra el modal y se recarga la lista.
-    if (!outcome.result) alert('Préstamo no encontrado');
+    if (!outcome.result) alertDialog('Préstamo no encontrado');
     resetForm();
     setEditingLoan(null);
     onRefresh();
@@ -289,14 +290,15 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
 
   // Un borrado a la vez: mientras tanto se ignoran otros toques en la papelera.
   const handleDelete = async (id, name) => {
-    if (deletingId !== null || !confirm(`¿Eliminar el préstamo "${name}"?`)) return;
+    if (deletingId !== null) return;
+    if (!(await confirmDialog(`¿Eliminar el préstamo "${name}"?`, { confirmLabel: 'Eliminar', isDanger: true }))) return;
     setDeletingId(id);
     try {
       await deleteLoan(id);
       onRefresh();
     } catch (error) {
       console.error('Error al eliminar el préstamo:', error);
-      alert(userMessage(error, 'Error al eliminar'));
+      alertDialog(userMessage(error, 'Error al eliminar'));
     } finally {
       setDeletingId(null);
     }
@@ -339,21 +341,21 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
   const renderForm = (onSubmit, isEditing) => (
     <form onSubmit={onSubmit} className="px-5 py-6 space-y-4">
       <div>
-        <label className="block text-sm text-[#888] mb-2">Nombre</label>
+        <label className="block text-sm text-soft mb-2">Nombre</label>
         <input
           type="text"
           value={formData.name}
           onChange={(e) => updateField('name', e.target.value)}
           placeholder="Ej: Préstamo Personal"
-          className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+          className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-primary"
           required
         />
       </div>
       <div>
-        <label className="block text-sm text-[#888] mb-2">Moneda</label>
+        <label className="block text-sm text-soft mb-2">Moneda</label>
         {isEditing ? (
           // La moneda de un préstamo no cambia: sus cuotas ya pagadas están en esa moneda.
-          <div className="w-full bg-[#262626] rounded-xl px-4 py-3 text-[#888]">
+          <div className="w-full bg-[#262626] rounded-xl px-4 py-3 text-soft">
             {CURRENCIES[formData.currency].name} ({currencyUnit(formData.currency)})
           </div>
         ) : (
@@ -364,7 +366,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
                 type="button"
                 onClick={() => changeFormCurrency(currency)}
                 aria-pressed={formData.currency === currency}
-                className={`flex-1 py-3 rounded-xl flex items-center justify-center font-medium transition-all text-sm ${formData.currency === currency ? 'bg-[#8b5cf6] text-white' : 'bg-[#262626] text-[#666]'}`}
+                className={`flex-1 py-3 rounded-xl flex items-center justify-center font-medium transition-all text-sm ${formData.currency === currency ? 'bg-primary text-white' : 'bg-[#262626] text-muted'}`}
               >
                 {CURRENCIES[currency].name}
               </button>
@@ -374,29 +376,29 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <label className="block text-sm text-[#888] mb-2">Total cuotas</label>
+          <label className="block text-sm text-soft mb-2">Total cuotas</label>
           <input
             type="number"
             value={formData.totalInstallments}
             onChange={(e) => updateField('totalInstallments', e.target.value)}
             placeholder="12"
-            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-primary"
             required
           />
         </div>
         <div>
-          <label className="block text-sm text-[#888] mb-2">Cuotas pagadas</label>
+          <label className="block text-sm text-soft mb-2">Cuotas pagadas</label>
           <input
             type="number"
             value={formData.paidInstallments}
             onChange={(e) => updateField('paidInstallments', e.target.value)}
             placeholder="0"
-            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-primary"
           />
         </div>
       </div>
       <div>
-        <label className="block text-sm text-[#888] mb-2">Monto mensual</label>
+        <label className="block text-sm text-soft mb-2">Monto mensual</label>
         <div className="relative">
           <input
             type="text"
@@ -404,17 +406,17 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
             value={formatAmountInput(formData.monthlyPayment, formData.currency)}
             onChange={(e) => updateField('monthlyPayment', e.target.value)}
             placeholder={formData.currency === DEFAULT_CURRENCY ? '0' : '0,00'}
-            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-primary"
             required
           />
-          <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666]">
+          <span className="absolute right-4 top-1/2 -translate-y-1/2 text-muted">
             {currencyUnit(formData.currency)}
           </span>
         </div>
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <label className="block text-sm text-[#888] mb-2">Día de vencimiento</label>
+          <label className="block text-sm text-soft mb-2">Día de vencimiento</label>
           <input
             type="number"
             min="1"
@@ -422,12 +424,12 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
             value={formData.dueDay}
             onChange={(e) => updateField('dueDay', e.target.value)}
             placeholder="5"
-            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+            className="w-full bg-[#262626] rounded-xl px-4 py-3 text-white border-none outline-none focus:ring-2 focus:ring-primary"
             required
           />
         </div>
         <div>
-          <label className="block text-sm text-[#888] mb-2">Cuenta</label>
+          <label className="block text-sm text-soft mb-2">Cuenta</label>
           <select
             value={formData.accountId}
             onChange={(e) => updateField('accountId', e.target.value)}
@@ -465,17 +467,17 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
       <div className="bg-[#1a1a1a] rounded-xl p-5">
         <div className="flex items-center justify-between mb-1">
           <p className="text-white text-lg font-semibold">Total Mensual a Pagar</p>
-          <button onClick={toggleBalance} className="p-2 -mr-2 text-[#666]">
+          <button onClick={toggleBalance} className="p-2 -mr-2 text-muted">
             {showBalance ? <Eye size={20} /> : <EyeOff size={20} />}
           </button>
         </div>
         {[DEFAULT_CURRENCY, ...extraCurrencies].map((currency) => (
           <p key={currency} className="text-3xl font-bold text-white mb-2">
             {showBalance ? formatAmount(monthlyByCurrency[currency], currency) : '••••••••'}{' '}
-            <span className="text-lg font-normal text-white/50">{currencyUnit(currency)}</span>
+            <span className="text-lg font-normal text-muted">{currencyUnit(currency)}</span>
           </p>
         ))}
-        <p className="text-white/70 text-sm">
+        <p className="text-soft text-sm">
           Deuda total: {showBalance ? formatAmount(debtByCurrency[DEFAULT_CURRENCY]) : '••••'} Gs
           {extraCurrencies.map((currency) => (
             <span key={currency}>
@@ -504,11 +506,11 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
                       <div
                         className={`w-11 h-11 rounded-xl flex items-center justify-center ${isDueSoon ? 'bg-[#f59e0b]/20' : 'bg-[#262626]'}`}
                       >
-                        <CreditCard size={20} className={isDueSoon ? 'text-[#f59e0b]' : 'text-[#666]'} />
+                        <CreditCard size={20} className={isDueSoon ? 'text-[#f59e0b]' : 'text-muted'} />
                       </div>
                       <div>
                         <h3 className="text-white font-semibold">{loan.name}</h3>
-                        <p className="text-xs text-[#666]">{getAccountName(accounts, loan.accountId)}</p>
+                        <p className="text-xs text-muted">{getAccountName(accounts, loan.accountId)}</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
@@ -518,13 +520,13 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
                           {daysUntilDue === 0 ? 'Hoy' : `${daysUntilDue}d`}
                         </span>
                       )}
-                      <button onClick={() => openEditModal(loan)} className="p-2 text-[#8b5cf6] hover:text-[#8b5cf6]">
+                      <button onClick={() => openEditModal(loan)} className="p-2 text-primary hover:text-primary">
                         <PenLine size={16} />
                       </button>
                       <button
                         onClick={() => handleDelete(loan.id, loan.name)}
                         disabled={deletingId === loan.id}
-                        className="p-2 text-[#666] hover:text-[#ff6b6b] disabled:opacity-50"
+                        className="p-2 text-muted hover:text-[#ff6b6b] disabled:opacity-50"
                       >
                         <Trash2 size={16} />
                       </button>
@@ -533,7 +535,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
 
                   <div className="mb-4">
                     <div className="flex justify-between text-xs mb-2">
-                      <span className="text-white/60">Progreso</span>
+                      <span className="text-muted">Progreso</span>
                       <span className="text-white font-medium">
                         {loan.paidInstallments}/{loan.totalInstallments} cuotas
                       </span>
@@ -545,25 +547,25 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
 
                   <div className="grid grid-cols-2 gap-2 mb-4">
                     <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
-                      <p className="text-white/60 text-xs mb-1">Cuota</p>
+                      <p className="text-muted text-xs mb-1">Cuota</p>
                       <p className="text-white font-semibold text-sm">
                         {formatCardAmount(loan.monthlyPayment, loanCurrency)}
                       </p>
                     </div>
                     <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
-                      <p className="text-white/60 text-xs mb-1">Restante</p>
+                      <p className="text-muted text-xs mb-1">Restante</p>
                       <p className="text-white font-semibold text-sm">
                         {formatCardAmount(getRemainingAmount(loan), loanCurrency)}
                       </p>
                     </div>
                     <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
-                      <p className="text-white/60 text-xs mb-1">Vence día</p>
+                      <p className="text-muted text-xs mb-1">Vence día</p>
                       <p className="text-white font-semibold text-sm">{loan.dueDay}</p>
                     </div>
                     <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.08)' }}>
-                      <p className="text-white/60 text-xs mb-1">Termina</p>
+                      <p className="text-muted text-xs mb-1">Termina</p>
                       <p className="text-white font-semibold text-sm">
-                        {format(getEndDate(loan), 'MMM yy', { locale: es })}
+                        {format(getEndDate(loan), 'MMM yyyy', { locale: es })}
                       </p>
                     </div>
                   </div>
@@ -609,17 +611,17 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
                 </div>
                 <div>
                   <p className="text-white font-medium">{loan.name}</p>
-                  <p className="text-xs text-[#666]">{loan.totalInstallments} cuotas completadas</p>
+                  <p className="text-xs text-muted">{loan.totalInstallments} cuotas completadas</p>
                 </div>
               </div>
               <div className="flex items-center gap-1">
-                <button onClick={() => openEditModal(loan)} className="p-2 text-[#8b5cf6]">
+                <button onClick={() => openEditModal(loan)} className="p-2 text-primary">
                   <PenLine size={16} />
                 </button>
                 <button
                   onClick={() => handleDelete(loan.id, loan.name)}
                   disabled={deletingId === loan.id}
-                  className="p-2 text-[#666] hover:text-[#ff6b6b] disabled:opacity-50"
+                  className="p-2 text-muted hover:text-[#ff6b6b] disabled:opacity-50"
                 >
                   <Trash2 size={16} />
                 </button>
@@ -631,8 +633,8 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
 
       {loans.length === 0 && (
         <div className="bg-[#1a1a1a] rounded-2xl p-8 text-center">
-          <CreditCard size={40} className="text-[#333] mx-auto mb-3" />
-          <p className="text-[#666]">No tienes préstamos registrados</p>
+          <CreditCard size={40} className="text-faint mx-auto mb-3" />
+          <p className="text-muted">No tienes préstamos registrados</p>
         </div>
       )}
 
@@ -641,7 +643,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
           resetForm();
           setShowAddModal(true);
         }}
-        className="w-full bg-[#1a1a1a] rounded-xl p-4 flex items-center justify-center gap-3 text-[#8b5cf6]"
+        className="w-full bg-[#1a1a1a] rounded-xl p-4 flex items-center justify-center gap-3 text-primary"
       >
         <Plus size={22} />
         <span className="font-medium">Agregar préstamo</span>
@@ -664,20 +666,20 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
         <FormModal isOpen={!!payingLoan} onClose={closePaymentModal} title="Registrar Cuota">
           <div className="px-5 py-6 space-y-5">
             <div className="bg-[#262626] rounded-xl p-4 text-center">
-              <p className="text-[#888] text-sm">
+              <p className="text-soft text-sm">
                 Cuota {payingLoan.paidInstallments + 1}/{payingLoan.totalInstallments}
               </p>
               <p className="text-white text-2xl font-bold mt-1">
                 {formatAmount(payingLoan.monthlyPayment, paymentCurrency)}{' '}
-                <span className="text-[#666] text-base">{paymentUnit}</span>
+                <span className="text-muted text-base">{paymentUnit}</span>
               </p>
               <p className="text-[#f59e0b] text-sm mt-1">{payingLoan.name}</p>
             </div>
 
             <div>
-              <label className="text-[#888] text-sm mb-2 block">Cuenta de pago</label>
+              <label className="text-soft text-sm mb-2 block">Cuenta de pago</label>
               {paymentAccounts.length === 0 ? (
-                <p className="bg-[#262626] rounded-xl px-4 py-3.5 text-[#888] text-sm">
+                <p className="bg-[#262626] rounded-xl px-4 py-3.5 text-soft text-sm">
                   No tienes cuentas en {currencyNameLower(paymentCurrency)} para pagar esta cuota.
                 </p>
               ) : (
@@ -698,7 +700,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
                   </select>
                   <ChevronDown
                     size={18}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
                   />
                 </div>
               )}
@@ -706,7 +708,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
 
             {paymentSubaccounts.length > 0 && (
               <div>
-                <label className="text-[#888] text-sm mb-2 block">Subdivisión</label>
+                <label className="text-soft text-sm mb-2 block">Subdivisión</label>
                 <div className="relative">
                   <select
                     value={paymentSubaccountId}
@@ -722,7 +724,7 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
                   </select>
                   <ChevronDown
                     size={18}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666] pointer-events-none"
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
                   />
                 </div>
               </div>

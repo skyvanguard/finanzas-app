@@ -3,6 +3,7 @@ import { Eye, EyeOff, PenLine, Plus, Tag, Trash2, TrendingDown, TrendingUp } fro
 import { addCategory, deleteCategory, updateCategory } from '../db/database';
 import { currencyUnit, formatAmount, formatAmountInput, parseAmountInput } from '../domain/money';
 import { userMessage } from '../domain/errors';
+import { alertDialog, confirmDialog } from '../ui/dialogs';
 import { COLORS } from '../constants/colors';
 import { FormModal } from './FormModal';
 
@@ -69,20 +70,20 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
       onRefresh();
     } catch (error) {
       console.error('Error:', error);
-      alert(userMessage(error, 'Error al guardar'));
+      alertDialog(userMessage(error, 'Error al guardar'));
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async (id, name) => {
-    if (!confirm(`¿Eliminar "${name}"?`)) return;
+    if (!(await confirmDialog(`¿Eliminar "${name}"?`, { confirmLabel: 'Eliminar', isDanger: true }))) return;
     try {
       await deleteCategory(id);
       onRefresh();
     } catch (error) {
       console.error('Error:', error);
-      alert(userMessage(error, 'Error al eliminar'));
+      alertDialog(userMessage(error, 'Error al eliminar'));
     }
   };
 
@@ -91,24 +92,24 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
       <div className="pt-4">
         <div className="flex items-center justify-between">
           <h1 className="text-white text-lg font-semibold">Categorías</h1>
-          <button onClick={toggleBalance} className="p-2 -mr-2 text-[#666]">
+          <button onClick={toggleBalance} className="p-2 -mr-2 text-muted">
             {showBalance ? <Eye size={20} /> : <EyeOff size={20} />}
           </button>
         </div>
-        <p className="text-white/60 text-sm">{categories.length} categorías</p>
+        <p className="text-backdrop text-sm">{categories.length} categorías</p>
       </div>
 
       <div className="flex gap-2 p-1 bg-[#1a1a1a] rounded-xl">
         <button
           onClick={() => setActiveType('expense')}
-          className={`flex-1 py-2.5 rounded-lg flex items-center justify-center gap-2 text-sm font-medium transition-all ${activeType === 'expense' ? 'bg-[#ff6b6b] text-white' : 'text-[#666]'}`}
+          className={`flex-1 py-2.5 rounded-lg flex items-center justify-center gap-2 text-sm font-medium transition-all ${activeType === 'expense' ? 'bg-expense text-white' : 'text-muted'}`}
         >
           <TrendingDown size={16} />
           Gastos
         </button>
         <button
           onClick={() => setActiveType('income')}
-          className={`flex-1 py-2.5 rounded-lg flex items-center justify-center gap-2 text-sm font-medium transition-all ${activeType === 'income' ? 'bg-[#00d09c] text-white' : 'text-[#666]'}`}
+          className={`flex-1 py-2.5 rounded-lg flex items-center justify-center gap-2 text-sm font-medium transition-all ${activeType === 'income' ? 'bg-income text-white' : 'text-muted'}`}
         >
           <TrendingUp size={16} />
           Ingresos
@@ -118,9 +119,9 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
       {filteredCategories.length === 0 ? (
         <div className="bg-[#1a1a1a] rounded-2xl p-8 text-center">
           <div className="w-16 h-16 rounded-2xl bg-[#262626] flex items-center justify-center mx-auto mb-4">
-            <Tag size={32} className="text-[#444]" />
+            <Tag size={32} className="text-faint" />
           </div>
-          <p className="text-[#666]">Sin categorías</p>
+          <p className="text-muted">Sin categorías</p>
         </div>
       ) : (
         <div className="bg-[#1a1a1a] rounded-xl divide-y divide-[#262626]">
@@ -136,7 +137,7 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
                 <p className="text-white font-medium truncate">{category.name}</p>
                 {/* Solo montos > 0: con un 0 guardado, `isFixed || defaultAmount` valía 0 y React dibujaba ese "0". */}
                 {(category.isFixed || category.defaultAmount > 0) && (
-                  <p className="text-[#666] text-xs">
+                  <p className="text-muted text-xs">
                     {category.isFixed ? 'Fijo' : ''}{' '}
                     {category.defaultAmount > 0
                       ? `• ${showBalance ? `${formatAmount(category.defaultAmount, CATEGORY_CURRENCY)} ${currencyUnit(CATEGORY_CURRENCY)}` : '••••'}`
@@ -146,7 +147,7 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
               </div>
               <button
                 onClick={() => openEditForm(category)}
-                className="p-3 text-[#8b5cf6] bg-[#8b5cf6]/10 rounded-xl shrink-0"
+                className="p-3 text-primary bg-primary/10 rounded-xl shrink-0"
               >
                 <PenLine size={18} />
               </button>
@@ -163,7 +164,7 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
 
       <button
         onClick={openNewForm}
-        className="w-full bg-[#1a1a1a] rounded-xl p-4 flex items-center justify-center gap-3 text-[#8b5cf6]"
+        className="w-full bg-[#1a1a1a] rounded-xl p-4 flex items-center justify-center gap-3 text-primary"
       >
         <Plus size={22} />
         <span className="font-medium">Nueva categoría</span>
@@ -177,31 +178,31 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
         >
           <form onSubmit={handleSubmit} className="px-5 py-6 space-y-6">
             <div>
-              <label className="text-[#666] text-sm mb-2 block">Tipo</label>
+              <label className="text-muted text-sm mb-2 block">Tipo</label>
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => setFormData({ ...formData, type: 'expense' })}
-                  className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-2 ${formData.type === 'expense' ? 'bg-[#ff6b6b]' : 'bg-[#262626]'}`}
+                  className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-2 ${formData.type === 'expense' ? 'bg-expense' : 'bg-[#262626]'}`}
                 >
                   <TrendingDown
                     size={18}
-                    className={formData.type === 'expense' ? 'text-white' : 'text-[#666]'}
+                    className={formData.type === 'expense' ? 'text-white' : 'text-muted'}
                   />
-                  <span className={formData.type === 'expense' ? 'text-white font-medium' : 'text-[#666]'}>
+                  <span className={formData.type === 'expense' ? 'text-white font-medium' : 'text-muted'}>
                     Gasto
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setFormData({ ...formData, type: 'income' })}
-                  className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-2 ${formData.type === 'income' ? 'bg-[#00d09c]' : 'bg-[#262626]'}`}
+                  className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-2 ${formData.type === 'income' ? 'bg-income' : 'bg-[#262626]'}`}
                 >
                   <TrendingUp
                     size={18}
-                    className={formData.type === 'income' ? 'text-white' : 'text-[#666]'}
+                    className={formData.type === 'income' ? 'text-white' : 'text-muted'}
                   />
-                  <span className={formData.type === 'income' ? 'text-white font-medium' : 'text-[#666]'}>
+                  <span className={formData.type === 'income' ? 'text-white font-medium' : 'text-muted'}>
                     Ingreso
                   </span>
                 </button>
@@ -209,19 +210,19 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
             </div>
 
             <div>
-              <label className="text-[#666] text-sm mb-2 block">Nombre *</label>
+              <label className="text-muted text-sm mb-2 block">Nombre *</label>
               <input
                 type="text"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                 placeholder="Ej: Gasolina, Clientes..."
-                className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+                className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white border-none outline-none focus:ring-2 focus:ring-primary"
                 required
               />
             </div>
 
             <div>
-              <label className="text-[#666] text-sm mb-2 block">Monto por defecto (opcional)</label>
+              <label className="text-muted text-sm mb-2 block">Monto por defecto (opcional)</label>
               <div className="relative">
                 <input
                   type="text"
@@ -229,17 +230,17 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
                   value={formatAmountInput(formData.defaultAmount, CATEGORY_CURRENCY)}
                   onChange={(e) => setFormData({ ...formData, defaultAmount: e.target.value })}
                   placeholder="0"
-                  className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]"
+                  className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white border-none outline-none focus:ring-2 focus:ring-primary"
                 />
-                <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666]">
+                <span className="absolute right-4 top-1/2 -translate-y-1/2 text-muted">
                   {currencyUnit(CATEGORY_CURRENCY)}
                 </span>
               </div>
-              <p className="text-[#555] text-xs mt-1">Se autocompleta al seleccionar esta categoría</p>
+              <p className="text-faint text-xs mt-1">Se autocompleta al seleccionar esta categoría</p>
             </div>
 
             <div>
-              <label className="text-[#666] text-sm mb-2 block">Color</label>
+              <label className="text-muted text-sm mb-2 block">Color</label>
               <div className="flex gap-3 flex-wrap">
                 {COLORS.map((colorOption) => (
                   <button
@@ -256,12 +257,12 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
             <div className="flex items-center justify-between p-4 bg-[#262626] rounded-xl">
               <div>
                 <p className="text-white font-medium">¿Es gasto/ingreso fijo?</p>
-                <p className="text-[#666] text-xs">Se repite cada mes (ej: alquiler)</p>
+                <p className="text-muted text-xs">Se repite cada mes (ej: alquiler)</p>
               </div>
               <button
                 type="button"
                 onClick={() => setFormData({ ...formData, isFixed: !formData.isFixed })}
-                className={`w-14 h-8 rounded-full transition-colors relative ${formData.isFixed ? 'bg-[#8b5cf6]' : 'bg-[#444]'}`}
+                className={`w-14 h-8 rounded-full transition-colors relative ${formData.isFixed ? 'bg-primary' : 'bg-[#444]'}`}
               >
                 <div
                   className={`w-6 h-6 bg-white rounded-full absolute top-1 transition-transform ${formData.isFixed ? 'translate-x-7' : 'translate-x-1'}`}
@@ -281,7 +282,7 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
                 type="submit"
                 disabled={saving}
                 className="flex-1 py-4 rounded-xl font-medium text-white disabled:opacity-50"
-                style={{ background: formData.type === 'expense' ? '#ff6b6b' : '#00d09c' }}
+                style={{ background: formData.type === 'expense' ? 'var(--color-expense)' : 'var(--color-income)' }}
               >
                 {saving ? 'Guardando...' : editingCategory ? 'Guardar' : 'Crear'}
               </button>

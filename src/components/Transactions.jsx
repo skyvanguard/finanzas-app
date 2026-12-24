@@ -20,6 +20,7 @@ import {
   displaySubaccountName,
 } from '../domain/accountNames';
 import { userMessage } from '../domain/errors';
+import { alertDialog, confirmDialog } from '../ui/dialogs';
 import {
   DEFAULT_CURRENCY,
   amountInputMode,
@@ -33,6 +34,7 @@ import {
 } from '../domain/money';
 import { getCategoryById, groupByDate } from '../utils/dataHelpers';
 import { FormModal } from './FormModal';
+import { typeIconBackground, typeTextClass } from '../ui/typeStyles';
 
 // Movimientos del mes de `date`, del más reciente al más antiguo.
 const fetchMonthTransactions = (date) => {
@@ -51,9 +53,9 @@ const EMPTY_TOTALS = { income: 0, expense: 0, transfers: 0 };
 
 // Columnas del resumen del mes.
 const SUMMARY_COLUMNS = [
-  { key: 'income', label: 'Ingresos', className: 'text-[#00d09c] font-bold text-xs' },
-  { key: 'expense', label: 'Gastos', className: 'text-[#ff6b6b] font-bold text-xs' },
-  { key: 'transfers', label: 'Transf.', className: 'text-[#8b5cf6] font-bold text-xs' },
+  { key: 'income', label: 'Ingresos', className: 'text-income font-bold text-xs' },
+  { key: 'expense', label: 'Gastos', className: 'text-expense font-bold text-xs' },
+  { key: 'transfers', label: 'Transf.', className: 'text-transfer font-bold text-xs' },
 ];
 
 // Totales del mes por moneda: { PYG: { income, expense, transfers }, USD: {...} }.
@@ -105,13 +107,13 @@ export default function Transactions({ accounts, categories, transactions: appTr
   const sortedDates = Object.keys(groupedTransactions).sort((a, b) => new Date(b) - new Date(a));
 
   const handleDelete = async (id) => {
-    if (!confirm('¿Eliminar esta transacción?')) return;
+    if (!(await confirmDialog('¿Eliminar esta transacción?', { confirmLabel: 'Eliminar', isDanger: true }))) return;
     try {
       await deleteTransaction(id);
       if (onRefresh) onRefresh();
     } catch (error) {
       console.error('Error al eliminar el movimiento:', error);
-      alert(userMessage(error, 'Error al eliminar'));
+      alertDialog(userMessage(error, 'Error al eliminar'));
     }
   };
 
@@ -138,39 +140,13 @@ export default function Transactions({ accounts, categories, transactions: appTr
   const getTypeIcon = (type) => {
     switch (type) {
       case 'income':
-        return <TrendingUp size={18} className="text-[#00d09c]" />;
+        return <TrendingUp size={18} className="text-income" />;
       case 'expense':
-        return <TrendingDown size={18} className="text-[#ff6b6b]" />;
+        return <TrendingDown size={18} className="text-expense" />;
       case 'transfer':
-        return <ArrowLeftRight size={18} className="text-[#8b5cf6]" />;
+        return <ArrowLeftRight size={18} className="text-transfer" />;
       default:
         return null;
-    }
-  };
-
-  const getTypeBackground = (type) => {
-    switch (type) {
-      case 'income':
-        return '#00d09c15';
-      case 'expense':
-        return '#ff6b6b15';
-      case 'transfer':
-        return '#8b5cf615';
-      default:
-        return '#26262615';
-    }
-  };
-
-  const getTypeColor = (type) => {
-    switch (type) {
-      case 'income':
-        return 'text-[#00d09c]';
-      case 'expense':
-        return 'text-[#ff6b6b]';
-      case 'transfer':
-        return 'text-[#8b5cf6]';
-      default:
-        return 'text-white';
     }
   };
 
@@ -187,18 +163,18 @@ export default function Transactions({ accounts, categories, transactions: appTr
   return (
     <div className="space-y-4 fade-in-up" style={{ paddingBottom: '120px' }}>
       <div className="flex items-center justify-between pt-2">
-        <button onClick={() => changeMonth(-1)} className="p-3 text-[#666] bg-[#1a1a1a] rounded-xl">
+        <button onClick={() => changeMonth(-1)} className="p-3 text-muted bg-[#1a1a1a] rounded-xl">
           <ChevronLeft size={20} />
         </button>
         <div className="text-center">
           <p className="text-white text-lg font-semibold">{monthLabel}</p>
-          <p className="text-white/60 text-xs">{transactions.length} movimientos</p>
+          <p className="text-backdrop text-xs">{transactions.length} movimientos</p>
         </div>
         <div className="flex items-center gap-1">
-          <button onClick={toggleBalance} className="p-3 text-[#666]">
+          <button onClick={toggleBalance} className="icon-over-wallpaper p-3 text-backdrop">
             {showBalance ? <Eye size={20} /> : <EyeOff size={20} />}
           </button>
-          <button onClick={() => changeMonth(1)} className="p-3 text-[#666] bg-[#1a1a1a] rounded-xl">
+          <button onClick={() => changeMonth(1)} className="p-3 text-muted bg-[#1a1a1a] rounded-xl">
             <ChevronRight size={20} />
           </button>
         </div>
@@ -213,7 +189,7 @@ export default function Transactions({ accounts, categories, transactions: appTr
                   {showBalance ? formatListAmount(totals[column.key], currency) : '••••'}
                 </p>
               ))}
-              <p className="text-white/60 text-[10px]">{column.label}</p>
+              <p className="text-muted text-[10px]">{column.label}</p>
             </div>
           ))}
         </div>
@@ -227,7 +203,7 @@ export default function Transactions({ accounts, categories, transactions: appTr
             <button
               key={option.id}
               onClick={() => setFilter(option.id)}
-              className={`flex-1 py-2 rounded-lg text-xs font-medium transition-all ${filter === option.id ? 'bg-[#8b5cf6] text-white' : 'text-[#666]'}`}
+              className={`flex-1 py-2 rounded-lg text-xs font-medium transition-all ${filter === option.id ? 'bg-primary text-white' : 'text-muted'}`}
             >
               {option.label}
             </button>
@@ -237,8 +213,8 @@ export default function Transactions({ accounts, categories, transactions: appTr
 
       {sortedDates.length === 0 ? (
         <div className="bg-[#1a1a1a] rounded-2xl p-8 text-center">
-          <Calendar size={40} className="text-[#333] mx-auto mb-3" />
-          <p className="text-[#666]">Sin movimientos este mes</p>
+          <Calendar size={40} className="text-faint mx-auto mb-3" />
+          <p className="text-muted">Sin movimientos este mes</p>
         </div>
       ) : (
         <div className="space-y-4">
@@ -248,7 +224,7 @@ export default function Transactions({ accounts, categories, transactions: appTr
                 <p className="text-white text-xs uppercase tracking-wider capitalize font-semibold">
                   {formatDateHeader(date)}
                 </p>
-                <p className="text-white/60 text-xs">{groupedTransactions[date].length} mov.</p>
+                <p className="text-backdrop text-xs">{groupedTransactions[date].length} mov.</p>
               </div>
               <div className="bg-[#1a1a1a] rounded-xl divide-y divide-[#262626]">
                 {groupedTransactions[date].map((transaction) => {
@@ -261,7 +237,7 @@ export default function Transactions({ accounts, categories, transactions: appTr
                       <div className="flex items-start gap-3">
                         <div
                           className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                          style={{ background: getTypeBackground(transaction.type) }}
+                          style={{ background: typeIconBackground(transaction.type) }}
                         >
                           {getTypeIcon(transaction.type)}
                         </div>
@@ -271,7 +247,7 @@ export default function Transactions({ accounts, categories, transactions: appTr
                               category?.name ||
                               (isTransfer ? 'Transferencia' : 'Sin descripción')}
                           </p>
-                          <p className="text-[#555] text-xs truncate">
+                          <p className="text-faint text-xs truncate">
                             {isTransfer ? (
                               <>
                                 {displayAccountName(transaction, accounts, FROM_SIDE)} → {displayAccountName(transaction, accounts, TO_SIDE)}
@@ -286,7 +262,7 @@ export default function Transactions({ accounts, categories, transactions: appTr
                           </p>
                         </div>
                         <div className="flex flex-col items-end shrink-0">
-                          <p className={`font-semibold text-sm ${getTypeColor(transaction.type)}`}>
+                          <p className={`font-semibold text-sm ${typeTextClass(transaction.type)}`}>
                             {showBalance
                               ? `${transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '-' : ''}${formatListAmount(transaction.amount, currencyOf(transaction))}`
                               : '••••'}
@@ -294,7 +270,7 @@ export default function Transactions({ accounts, categories, transactions: appTr
                           <div className="flex items-center gap-0.5 mt-0.5">
                             <button
                               onClick={() => handleEdit(transaction)}
-                              className="p-1 text-[#8b5cf6]/70 active:text-[#8b5cf6]"
+                              className="p-1 text-primary/70 active:text-primary"
                             >
                               <PenLine size={14} />
                             </button>
@@ -446,11 +422,11 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
     if (!hasAmount || !date) return;
 
     if (isTransfer && (!fromAccountId || !toAccountId)) {
-      alert('Se necesitan dos cuentas de la misma moneda para transferir');
+      alertDialog('Se necesitan dos cuentas de la misma moneda para transferir');
       return;
     }
     if (isTransfer && Number(fromAccountId) === Number(toAccountId)) {
-      alert('Las cuentas deben ser diferentes');
+      alertDialog('Las cuentas deben ser diferentes');
       return;
     }
 
@@ -459,7 +435,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
       await onSave(buildUpdates());
     } catch (error) {
       console.error('Error al guardar el movimiento:', error);
-      alert(userMessage(error, 'Error al guardar'));
+      alertDialog(userMessage(error, 'Error al guardar'));
     } finally {
       setSaving(false);
     }
@@ -472,7 +448,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
           <button
             type="button"
             onClick={() => handleTypeChange('expense')}
-            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'expense' ? 'bg-[#ff6b6b] text-white' : 'bg-[#262626] text-[#666]'}`}
+            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'expense' ? 'bg-expense text-white' : 'bg-[#262626] text-muted'}`}
           >
             <TrendingDown size={18} />
             Gasto
@@ -480,7 +456,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
           <button
             type="button"
             onClick={() => handleTypeChange('income')}
-            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'income' ? 'bg-[#00d09c] text-white' : 'bg-[#262626] text-[#666]'}`}
+            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'income' ? 'bg-income text-white' : 'bg-[#262626] text-muted'}`}
           >
             <TrendingUp size={18} />
             Ingreso
@@ -488,7 +464,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
           <button
             type="button"
             onClick={() => handleTypeChange('transfer')}
-            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'transfer' ? 'bg-[#8b5cf6] text-white' : 'bg-[#262626] text-[#666]'}`}
+            className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'transfer' ? 'bg-transfer text-white' : 'bg-[#262626] text-muted'}`}
           >
             <ArrowLeftRight size={18} />
             Transf.
@@ -496,7 +472,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
         </div>
 
         <div>
-          <label className="text-[#666] text-sm mb-2 block">Monto</label>
+          <label className="text-muted text-sm mb-2 block">Monto</label>
           <div className="relative">
             <input
               type="text"
@@ -506,14 +482,14 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
               className="w-full bg-[#262626] rounded-xl px-4 py-3 text-xl font-bold text-center text-white"
               required
             />
-            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[#666]">{currencyUnit(currency)}</span>
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-muted">{currencyUnit(currency)}</span>
           </div>
         </div>
 
         {isTransfer ? (
           <>
             <div>
-              <label className="text-[#666] text-sm mb-2 block">Desde</label>
+              <label className="text-muted text-sm mb-2 block">Desde</label>
               <select
                 value={fromAccountId}
                 onChange={(e) => handleFromAccountChange(e.target.value)}
@@ -528,7 +504,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
               </select>
             </div>
             <div>
-              <label className="text-[#666] text-sm mb-2 block">Hacia</label>
+              <label className="text-muted text-sm mb-2 block">Hacia</label>
               <select
                 value={toAccountId}
                 onChange={(e) => setToAccountId(e.target.value)}
@@ -546,7 +522,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
         ) : (
           <>
             <div>
-              <label className="text-[#666] text-sm mb-2 block">Cuenta</label>
+              <label className="text-muted text-sm mb-2 block">Cuenta</label>
               <select
                 value={accountId}
                 onChange={(e) => handleAccountChange(e.target.value)}
@@ -562,7 +538,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
             </div>
             {subaccounts.length > 0 && (
               <div>
-                <label className="text-[#666] text-sm mb-2 block">Subdivisión</label>
+                <label className="text-muted text-sm mb-2 block">Subdivisión</label>
                 <select
                   value={subaccountId}
                   onChange={(e) => setSubaccountId(e.target.value)}
@@ -582,7 +558,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
 
         {!isTransfer && (
           <div>
-            <label className="text-[#666] text-sm mb-2 block">Categoría</label>
+            <label className="text-muted text-sm mb-2 block">Categoría</label>
             <select
               value={categoryId}
               onChange={(e) => setCategoryId(e.target.value)}
@@ -599,7 +575,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
         )}
 
         <div>
-          <label className="text-[#666] text-sm mb-2 block">Descripción</label>
+          <label className="text-muted text-sm mb-2 block">Descripción</label>
           <input
             type="text"
             value={description}
@@ -609,7 +585,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
         </div>
 
         <div>
-          <label className="text-[#666] text-sm mb-2 block">Fecha</label>
+          <label className="text-muted text-sm mb-2 block">Fecha</label>
           <input
             type="date"
             value={date}
@@ -626,7 +602,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
           <button
             type="submit"
             disabled={saving || !hasAmount || !date}
-            className={`flex-1 py-4 rounded-xl font-semibold text-white disabled:opacity-50 ${type === 'expense' ? 'bg-[#ff6b6b]' : type === 'income' ? 'bg-[#00d09c]' : 'bg-[#8b5cf6]'}`}
+            className={`flex-1 py-4 rounded-xl font-semibold text-white disabled:opacity-50 ${type === 'expense' ? 'bg-expense' : type === 'income' ? 'bg-income' : 'bg-transfer'}`}
           >
             {saving ? 'Guardando...' : 'Guardar'}
           </button>

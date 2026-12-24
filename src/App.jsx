@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import { FinancesProvider } from './context/FinancesContext';
 import { useFinances } from './context/useFinances';
 import { getWallpaper } from './db/database';
+import { DEFAULT_BRIGHTNESS, surfaceBoost } from './domain/wallpaper';
 import { ROOT_VIEW } from './navigation/backStack';
 import { useBackNavigation } from './navigation/useBackNavigation';
 import Dashboard from './components/Dashboard';
@@ -13,6 +14,8 @@ import Loans from './components/Loans';
 import Settings from './components/Settings';
 import AddTransaction from './components/AddTransaction';
 import Navigation from './components/Navigation';
+import { DialogHost } from './ui/DialogHost';
+import { useHideOnScroll } from './ui/useHideOnScroll';
 
 // Contenido principal: fondo de pantalla, vista activa, botón flotante y navegación.
 function AppContent() {
@@ -22,7 +25,8 @@ function AppContent() {
   // Botón Atrás (Android y navegador): cierra la capa de más arriba, si no vuelve
   // a Inicio, y en Inicio sale de la app.
   useBackNavigation(currentView, setCurrentView);
-  const [wallpaper, setWallpaper] = useState({ image: null, brightness: 50 });
+  const [wallpaper, setWallpaper] = useState({ image: null, brightness: DEFAULT_BRIGHTNESS });
+  const isAddButtonHidden = useHideOnScroll(currentView);
   // Visibilidad de saldos, independiente por vista.
   const [visibleBalances, setVisibleBalances] = useState({
     dashboard: false,
@@ -44,7 +48,15 @@ function AppContent() {
   }, []);
 
   const backgroundImage = wallpaper.image || '/bg.jpg';
-  const brightness = (wallpaper.brightness ?? 50) / 100;
+  const brightnessPercent = wallpaper.brightness ?? DEFAULT_BRIGHTNESS;
+  const brightness = brightnessPercent / 100;
+
+  // Con el fondo muy brillante, tarjetas y campos van un poco más opacos para
+  // que el texto se siga leyendo. Va en <html> porque también alcanza a los
+  // modales, que se dibujan fuera de <main>.
+  useEffect(() => {
+    document.documentElement.style.setProperty('--surface-boost', String(surfaceBoost(brightnessPercent)));
+  }, [brightnessPercent]);
 
   if (isLoading) {
     return (
@@ -58,10 +70,10 @@ function AppContent() {
           />
         </div>
         <div className="relative z-10 text-center">
-          <div className="w-16 h-16 rounded-2xl bg-[#8b5cf6] flex items-center justify-center mx-auto mb-4 animate-pulse">
+          <div className="w-16 h-16 rounded-2xl bg-primary flex items-center justify-center mx-auto mb-4 animate-pulse">
             <span className="text-white text-2xl font-bold">₲</span>
           </div>
-          <p className="text-white/60">Cargando...</p>
+          <p className="text-soft over-wallpaper">Cargando...</p>
         </div>
       </div>
     );
@@ -142,11 +154,14 @@ function AppContent() {
           style={{ filter: `brightness(${brightness})` }}
         />
       </div>
-      <main className="px-5 pt-6 relative z-10">{renderView()}</main>
+      <main className="over-wallpaper px-5 pt-6 relative z-10">{renderView()}</main>
       {(currentView === 'dashboard' || currentView === 'transactions') && (
         <button
           onClick={() => setShowAddTransaction(true)}
-          className="fab-nu fixed bottom-32 right-5 flex items-center justify-center text-white z-40"
+          aria-label="Nuevo movimiento"
+          aria-hidden={isAddButtonHidden}
+          tabIndex={isAddButtonHidden ? -1 : 0}
+          className={`fab-nu fixed right-5 flex items-center justify-center text-white z-40 ${isAddButtonHidden ? 'fab-nu-hidden' : ''}`}
         >
           <Plus size={26} strokeWidth={2.5} />
         </button>
@@ -171,6 +186,7 @@ function App() {
   return (
     <FinancesProvider>
       <AppContent />
+      <DialogHost />
     </FinancesProvider>
   );
 }

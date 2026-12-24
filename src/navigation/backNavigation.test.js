@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { SETTLE_MS, TRAVERSAL_TIMEOUT_MS, createBackNavigation } from './backNavigation';
+import { NEXT_TURN_MS, SETTLE_MS, TRAVERSAL_TIMEOUT_MS, createBackNavigation } from './backNavigation';
 import { BACK_ACTION, ROOT_VIEW, depthFromState, stateForDepth } from './backStack';
 
 // Navegador de mentira. Como en uno real, `pushState` y `replaceState` son
@@ -595,5 +595,139 @@ describe('Atrás de Android', () => {
     expect(app.view).toBe(ROOT_VIEW);
     expect(browser.calls).toEqual(['push 1', 'push 2', 'go -1', 'go -1']);
     expect(browser.position()).toBe(0);
+  });
+});
+
+describe('esperar a que el historial quede quieto (antes de recargar la página)', () => {
+  // Como en la app: se pide esperar y recién después corre el turno siguiente.
+  const waitUntilSettled = (navigation) => {
+    const state = { isSettled: false };
+    navigation.whenSettled().then(() => {
+      state.isSettled = true;
+    });
+    return state;
+  };
+  // Deja correr las promesas pendientes.
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('sin nada en curso, se cumple en el turno siguiente', async () => {
+    const browser = createFakeBrowser();
+    const { navigation } = startApp(browser);
+
+    const waiting = waitUntilSettled(navigation);
+    await tick();
+    expect(waiting.isSettled).toBe(false);
+
+    browser.runTimers(NEXT_TURN_MS);
+    await tick();
+    expect(waiting.isSettled).toBe(true);
+  });
+
+  it('con una capa recién cerrada espera a que el historial termine de retroceder', async () => {
+    const browser = createFakeBrowser();
+    const { navigation } = startApp(browser);
+    const dialog = openOverlay(navigation, browser);
+
+    // El diálogo se cierra desde su botón y enseguida se pide recargar.
+    dialog.closeFromUi();
+    const waiting = waitUntilSettled(navigation);
+    browser.flush();
+    browser.runTimers(NEXT_TURN_MS);
+    await tick();
+    expect(browser.calls).toEqual(['push 1', 'go -1']);
+    expect(waiting.isSettled).toBe(false);
+
+    browser.deliverTraversals();
+    await tick();
+    expect(waiting.isSettled).toBe(true);
+    expect(browser.position()).toBe(0);
+  });
+
+  it('si el pedido llega antes de que la capa se desmonte, igual espera al retroceso', async () => {
+    const browser = createFakeBrowser();
+    const { navigation } = startApp(browser);
+    const dialog = openOverlay(navigation, browser);
+
+    const waiting = waitUntilSettled(navigation);
+    dialog.closeFromUi();
+    browser.flush();
+    browser.runTimers(NEXT_TURN_MS);
+    await tick();
+    expect(waiting.isSettled).toBe(false);
+
+    browser.deliverTraversals();
+    await tick();
+    expect(waiting.isSettled).toBe(true);
+  });
+
+  it('si el retroceso se pierde, se cumple cuando se lo da por perdido', async () => {
+    const browser = createFakeBrowser();
+    const { navigation } = startApp(browser);
+    const dialog = openOverlay(navigation, browser);
+
+    dialog.closeFromUi();
+    const waiting = waitUntilSettled(navigation);
+    browser.flush();
+    browser.runTimers(NEXT_TURN_MS);
+    browser.dropTraversals();
+    await tick();
+    expect(waiting.isSettled).toBe(false);
+
+    browser.runTimers(TRAVERSAL_TIMEOUT_MS);
+    await tick();
+    expect(waiting.isSettled).toBe(true);
+  });
+
+  it('cuando el que cierra la capa es Atrás, espera a que React termine de cerrarla', async () => {
+    const browser = createFakeBrowser();
+    const { navigation } = startApp(browser);
+    openOverlay(navigation, browser);
+
+    browser.userTraverse(-1);
+    const waiting = waitUntilSettled(navigation);
+    browser.runTimers(NEXT_TURN_MS);
+    await tick();
+    expect(waiting.isSettled).toBe(false);
+
+    browser.runTimers(SETTLE_MS);
+    await tick();
+    expect(waiting.isSettled).toBe(true);
+  });
+
+  it('avisa a todos los que esperan', async () => {
+    const browser = createFakeBrowser();
+    const { navigation } = startApp(browser);
+    const dialog = openOverlay(navigation, browser);
+    const listener = vi.fn();
+
+    dialog.closeFromUi();
+    navigation.whenSettled().then(listener);
+    navigation.whenSettled().then(listener);
+    browser.flush();
+    browser.runTimers(NEXT_TURN_MS);
+    browser.deliverTraversals();
+    await tick();
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('un pedido nuevo, con el historial otra vez en movimiento, vuelve a esperar', async () => {
+    const browser = createFakeBrowser();
+    const { navigation } = startApp(browser);
+
+    const first = waitUntilSettled(navigation);
+    browser.runTimers(NEXT_TURN_MS);
+    await tick();
+    expect(first.isSettled).toBe(true);
+
+    openOverlay(navigation, browser).closeFromUi();
+    const second = waitUntilSettled(navigation);
+    browser.flush();
+    browser.runTimers(NEXT_TURN_MS);
+    await tick();
+    expect(second.isSettled).toBe(false);
+
+    browser.deliverTraversals();
+    await tick();
+    expect(second.isSettled).toBe(true);
   });
 });
