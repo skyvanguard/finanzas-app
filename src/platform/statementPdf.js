@@ -11,9 +11,14 @@
 // - cada imagen mide una página, por largo que sea el extracto (una sola
 //   imagen de todo no entra en un canvas con cientos de movimientos). El PDF
 //   igual crece con cada página: uno de miles de movimientos pesa decenas de MB.
+//
+// Las páginas se guardan como JPEG. jsPDF copia un JPEG tal cual, mientras que
+// un PNG lo descomprime y lo vuelve a comprimir en JavaScript: con PNG, dos
+// tercios del tiempo de un extracto largo se iban en eso.
 import { BusinessRuleError } from '../domain/errors';
 import {
   CONTINUATION_ATTRIBUTE,
+  STATEMENT_ABORTED,
   buildStatement,
   generatedAtLabel,
   periodLabel,
@@ -29,12 +34,27 @@ const SHEET_WIDTH_PX = 820;
 // Cada píxel CSS se dibuja con 2x2 píxeles para que el texto salga nítido.
 const RENDER_SCALE = 2;
 const BACKGROUND_COLOR = '#ffffff';
+const PAGE_IMAGE_MIME_TYPE = 'image/jpeg';
+const PAGE_IMAGE_FORMAT = 'JPEG';
+// Calidad del JPEG de cada página. Con 0.8 el texto sale limpio y la página
+// pesa lo mismo que pesaba en PNG (unos 165 KB); más calidad solo suma peso.
+const PAGE_IMAGE_QUALITY = 0.8;
 const PDF_MIME_TYPE = 'application/pdf';
 const SHARE_TITLE = 'Guardar o enviar el extracto';
 const BASE64_MARKER = ';base64,';
 // Clase del iframe donde html2canvas copia el documento para dibujarlo.
 const HTML2CANVAS_CONTAINER = '.html2canvas-container';
 const ALREADY_GENERATING_TEXT = 'Ya se está generando un extracto. Esperá a que termine.';
+const ABORT_ERROR_NAME = 'AbortError';
+
+// Cancelar es un pedido de quien llama (su `AbortSignal`): se atiende entre una
+// página y la siguiente, y corta con un error de nombre "AbortError".
+const throwIfAborted = (signal) => {
+  if (signal?.aborted) throw new DOMException('Se canceló el extracto', ABORT_ERROR_NAME);
+};
+const isAbortError = (error) => error?.name === ABORT_ERROR_NAME;
+// Deja que la pantalla se actualice y atienda los toques pendientes.
+const nextTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /**
  * Reparte bloques en páginas, en orden y sin partir ninguno: cuando un bloque
@@ -148,9 +168,16 @@ const splitIntoPages = (host, pageHeightPx) => {
 /**
  * Convierte el HTML de un extracto en un PDF A4 vertical.
  * @param {string} html una hoja con los bloques del extracto (`statementHtml`)
+ * @param {{
+ *   onProgress?: (progress: { page: number, pageCount: number }) => void,
+ *   signal?: AbortSignal,
+ * }} [options] `onProgress` avisa cuántas páginas van dibujadas (de 0 a
+ *   `pageCount`; con `page === pageCount` ya no se puede cancelar) y no debe
+ *   lanzar; `signal` permite cancelar: se rechaza con un "AbortError"
  * @returns {Promise<string>} el PDF en base64
  */
-export const renderPdfBase64 = async (html) => {
+export const renderPdfBase64 = async (html, { onProgress = () => {}, signal } = {}) => {
+  throwIfAborted(signal);
   const { html2canvas, jsPDF } = await loadPdfLibraries();
   const host = mountOffscreen(html);
   const removeFontMetricsFix = fixFontMetrics();
@@ -164,6 +191,8 @@ export const renderPdfBase64 = async (html) => {
     const pages = splitIntoPages(host, pageHeightPx);
 
     for (const [index, page] of pages.entries()) {
+      throwIfAborted(signal);
+      onProgress({ page: index, pageCount: pages.length });
       // Una página por vez, a propósito: así nunca hay más de una imagen en memoria.
       const canvas = await html2canvas(page, {
         scale: RENDER_SCALE,
@@ -180,8 +209,8 @@ export const renderPdfBase64 = async (html) => {
       const imageWidthMm = pageWidthMm * fit;
       if (index > 0) pdf.addPage();
       pdf.addImage(
-        canvas.toDataURL('image/png'),
-        'PNG',
+        canvas.toDataURL(PAGE_IMAGE_MIME_TYPE, PAGE_IMAGE_QUALITY),
+        PAGE_IMAGE_FORMAT,
         (pageWidthMm - imageWidthMm) / 2,
         0,
         imageWidthMm,
@@ -194,6 +223,12 @@ export const renderPdfBase64 = async (html) => {
       canvas.height = 0;
     }
 
+    onProgress({ page: pages.length, pageCount: pages.length });
+    // Armar el archivo bloquea la pantalla. Antes se cede un turno, para que
+    // llegue a mostrarse que ya no se cancela y para atender un "Cancelar"
+    // tocado justo antes.
+    await nextTurn();
+    throwIfAborted(signal);
     const dataUri = pdf.output('datauristring');
     return dataUri.slice(dataUri.indexOf(BASE64_MARKER) + BASE64_MARKER.length);
   } finally {
@@ -207,7 +242,7 @@ export const renderPdfBase64 = async (html) => {
 
 /**
  * @param {{
- *   renderPdf: (html: string) => Promise<string>,
+ *   renderPdf: (html: string, options: { onProgress?: Function, signal?: AbortSignal }) => Promise<string>,
  *   saveFile: (file: { fileName: string, base64: string, mimeType: string, shareTitle: string }) => Promise<'downloaded' | 'shared' | 'cancelled'>,
  *   getNow: () => Date,
  * }} platform cómo se dibuja y se guarda el PDF; en los tests se reemplaza por dobles
@@ -216,10 +251,13 @@ export const renderPdfBase64 = async (html) => {
  *   period: string,
  *   range: { start: string, end: string },
  *   scope: { type: string, accountId?: number, subaccountId?: number },
- * }) => Promise<{ count: number, outcome: 'downloaded' | 'shared' | 'cancelled' | null }>}
+ *   onProgress?: (progress: { page: number, pageCount: number }) => void,
+ *   signal?: AbortSignal,
+ * }) => Promise<{ count: number, outcome: 'downloaded' | 'shared' | 'cancelled' | 'aborted' | null }>}
  *   genera el extracto y lo guarda. `count` es la cantidad de movimientos; si
- *   es 0 no se genera nada y `outcome` es null. Si ya hay otro extracto en
- *   curso lanza un `BusinessRuleError`.
+ *   es 0 no se genera nada y `outcome` es null. `'cancelled'` es que se cerró
+ *   el menú de compartir; `'aborted'`, que se canceló con `signal` antes de
+ *   guardar nada. Si ya hay otro extracto en curso lanza un `BusinessRuleError`.
  */
 export const createStatementDownloader = ({ renderPdf, saveFile, getNow }) => {
   // Un extracto por vez, aunque la pantalla que lo pidió ya se haya cerrado (la
@@ -227,7 +265,7 @@ export const createStatementDownloader = ({ renderPdf, saveFile, getNow }) => {
   // comparten el arreglo de tipografías y la carpeta de exportados.
   let isGenerating = false;
 
-  return async ({ transactions, accounts, categories, period, range, scope }) => {
+  return async ({ transactions, accounts, categories, period, range, scope, onProgress, signal }) => {
     const statement = buildStatement({ transactions, accounts, categories, range, scope });
     if (statement.count === 0) return { count: 0, outcome: null };
     if (isGenerating) throw new BusinessRuleError(ALREADY_GENERATING_TEXT);
@@ -244,7 +282,8 @@ export const createStatementDownloader = ({ renderPdf, saveFile, getNow }) => {
           generatedAt: generatedAtLabel(getNow()),
         },
       });
-      const base64 = await renderPdf(html);
+      const base64 = await renderPdf(html, { onProgress, signal });
+      throwIfAborted(signal);
       const outcome = await saveFile({
         fileName: statementFileName(accountLabel, range),
         base64,
@@ -252,6 +291,11 @@ export const createStatementDownloader = ({ renderPdf, saveFile, getNow }) => {
         shareTitle: SHARE_TITLE,
       });
       return { count: statement.count, outcome };
+    } catch (error) {
+      // Solo es una cancelación si la pidió quien llama: un "AbortError" de otro
+      // origen es un fallo y se informa como tal.
+      if (signal?.aborted && isAbortError(error)) return { count: statement.count, outcome: STATEMENT_ABORTED };
+      throw error;
     } finally {
       isGenerating = false;
     }

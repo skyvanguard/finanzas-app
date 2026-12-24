@@ -490,15 +490,19 @@ const NO_MOVEMENTS_TEXT = 'No hay movimientos para el período y la cuenta selec
 // Android no avisa con certeza si se eligió un destino (ver saveFile.js), así
 // que el texto no afirma que el archivo se perdió.
 const NOT_SAVED_TEXT = 'Si cerraste el menú sin elegir un destino, no se guardó.';
+// Resultado de un extracto que el usuario canceló mientras se generaba.
+export const STATEMENT_ABORTED = 'aborted';
+const ABORTED_TEXT = 'Cancelaste el extracto: no se generó ningún archivo.';
 
 /**
  * Mensaje para mostrar después de pedir un extracto.
- * @param {{ count: number, outcome: 'downloaded' | 'shared' | 'cancelled' | null }} result
+ * @param {{ count: number, outcome: 'downloaded' | 'shared' | 'cancelled' | 'aborted' | null }} result
  *   cantidad de movimientos y qué pasó con el archivo (null si no se generó)
- * @returns {{ type: 'ok' | 'error', text: string }}
+ * @returns {{ type: 'ok' | 'error' | 'info', text: string }}
  */
 export const statementResult = ({ count, outcome }) => {
   if (count === 0) return { type: 'error', text: NO_MOVEMENTS_TEXT };
+  if (outcome === STATEMENT_ABORTED) return { type: 'info', text: ABORTED_TEXT };
   const generated = `Extracto generado: ${count} movimiento${count === 1 ? '' : 's'}.`;
   return { type: 'ok', text: outcome === 'cancelled' ? `${generated} ${NOT_SAVED_TEXT}` : generated };
 };

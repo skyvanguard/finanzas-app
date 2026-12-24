@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, CalendarDays, Check, FileText, Layers, LoaderCircle, Wallet, X } from 'lucide-react';
 import { ACCOUNT_TYPES } from '../constants/colors';
 import { userMessage } from '../domain/errors';
 import { DEFAULT_CURRENCY, currencyOf, currencyUnit } from '../domain/money';
 import { PERIOD, PERIODS, SCOPE, isValidRange, periodRange, statementResult } from '../domain/statement';
+import { DEFAULT_BRIGHTNESS } from '../domain/wallpaper';
 import { useBackClose } from '../navigation/useBackClose';
 import { downloadStatement } from '../platform/statementPdf';
 import { getLocalDate } from '../utils/dateHelpers';
@@ -11,11 +12,10 @@ import { safeHexColor } from '../utils/safeColor';
 
 const DEFAULT_ACCOUNT_COLOR = '#8b5cf6';
 const DEFAULT_WALLPAPER_IMAGE = '/bg.jpg';
-const DEFAULT_BRIGHTNESS = 50;
 
 const INPUT_CLASS =
-  'w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white text-sm border-none outline-none focus:ring-2 focus:ring-[#8b5cf6]';
-const LABEL_CLASS = 'text-[#888] text-xs mb-2.5 block';
+  'w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white text-sm border-none outline-none focus:ring-2 focus:ring-primary';
+const LABEL_CLASS = 'text-soft text-xs mb-2.5 block';
 
 // Título de la sección donde se elige la fecha, según el período.
 const INPUT_TITLES = {
@@ -85,7 +85,7 @@ function SectionTitle({ icon, children }) {
   const Icon = icon;
   return (
     <div className="flex items-center gap-2 mb-3">
-      <Icon size={15} className="text-[#8b5cf6]" />
+      <Icon size={15} className="text-primary" />
       <p className="text-white text-xs font-semibold uppercase tracking-wider">{children}</p>
     </div>
   );
@@ -94,7 +94,7 @@ function SectionTitle({ icon, children }) {
 // Marca de opción elegida (tilde) o sin elegir (círculo vacío).
 function SelectionMark({ isSelected }) {
   return isSelected ? (
-    <Check size={20} className="text-[#8b5cf6] shrink-0" />
+    <Check size={20} className="text-primary shrink-0" />
   ) : (
     <div className="w-5 h-5 rounded-full border-2 border-[#333] shrink-0" />
   );
@@ -174,7 +174,7 @@ function AccountOption({ account, scope, onSelect }) {
   const subaccounts = account.subaccounts || [];
   const isWholeAccount = scope.type === SCOPE.ACCOUNT;
   const optionClass = (isActive) =>
-    isActive ? 'bg-[#8b5cf6]/15 border border-[#8b5cf6]' : 'bg-[#262626] border border-transparent';
+    isActive ? 'bg-primary/15 border border-primary' : 'bg-[#262626] border border-transparent';
 
   return (
     <div>
@@ -191,7 +191,7 @@ function AccountOption({ account, scope, onSelect }) {
         </div>
         <div className="flex-1 min-w-0">
           <p className="text-white font-medium truncate">{account.name}</p>
-          <p className="text-[#666] text-xs">{accountSubtitle(account, accountType?.label || '')}</p>
+          <p className="text-muted text-xs">{accountSubtitle(account, accountType?.label || '')}</p>
         </div>
         <SelectionMark isSelected={isSelected} />
       </button>
@@ -203,7 +203,7 @@ function AccountOption({ account, scope, onSelect }) {
             className={`w-full flex items-center justify-between px-4 py-3 rounded-xl transition-all ${optionClass(isWholeAccount)}`}
           >
             <span className="text-white text-sm font-medium">Toda la cuenta</span>
-            {isWholeAccount && <Check size={16} className="text-[#8b5cf6] shrink-0" />}
+            {isWholeAccount && <Check size={16} className="text-primary shrink-0" />}
           </button>
           {subaccounts.map((subaccount) => {
             const isSubaccountSelected = scope.type === SCOPE.SUBACCOUNT && scope.subaccountId === subaccount.id;
@@ -218,11 +218,53 @@ function AccountOption({ account, scope, onSelect }) {
               >
                 <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: subaccount.color }} />
                 <span className="text-white text-sm flex-1 text-left truncate">{subaccount.name}</span>
-                {isSubaccountSelected && <Check size={16} className="text-[#8b5cf6] shrink-0" />}
+                {isSubaccountSelected && <Check size={16} className="text-primary shrink-0" />}
               </button>
             );
           })}
         </div>
+      )}
+    </div>
+  );
+}
+
+// Color del texto y del borde del mensaje que queda después de pedir un extracto.
+const MESSAGE_STYLE = {
+  ok: 'text-[#00d09c] border-[#00d09c]/40',
+  error: 'text-[#ff6b6b] border-[#ff6b6b]/40',
+  info: 'text-soft border-white/20',
+};
+
+const PREPARING_TEXT = 'Preparando el extracto…';
+const SAVING_TEXT = 'Guardando el archivo…';
+
+// Avance del extracto mientras se genera, con el botón para cancelarlo. Uno
+// largo (un año entero) tarda decenas de segundos. Con todas las páginas
+// dibujadas solo falta guardar el archivo, y eso ya no se cancela.
+function GenerationProgress({ progress, onCancel }) {
+  const isSaving = progress !== null && progress.page >= progress.pageCount;
+  const percent = progress ? Math.round((progress.page / progress.pageCount) * 100) : 0;
+  const pageText = progress ? `Página ${progress.page + 1} de ${progress.pageCount}` : PREPARING_TEXT;
+  const text = isSaving ? SAVING_TEXT : pageText;
+
+  return (
+    <div className="bg-[#1a1a1a] rounded-2xl p-4 space-y-3">
+      <div role="status" aria-live="polite" className="flex items-center gap-2 text-white text-sm font-medium">
+        <LoaderCircle size={18} className="animate-spin text-primary shrink-0" />
+        <span className="flex-1">{text}</span>
+        <span className="text-soft tabular-nums">{percent}%</span>
+      </div>
+      <div className="progress-nu" aria-hidden="true">
+        <div className="progress-nu-fill bg-primary" style={{ width: `${percent}%` }} />
+      </div>
+      {!isSaving && (
+        <button
+          type="button"
+          onClick={onCancel}
+          className="w-full py-3 rounded-xl bg-white/10 text-white text-sm font-medium"
+        >
+          Cancelar
+        </button>
       )}
     </div>
   );
@@ -237,7 +279,11 @@ export default function StatementModal({ accounts, categories, transactions, wal
   const [inputs, setInputs] = useState(() => initialInputs(today));
   const [scope, setScope] = useState(ALL_ACCOUNTS);
   const [isGenerating, setIsGenerating] = useState(false);
+  // Páginas dibujadas y total, mientras se genera; null hasta saber cuántas son.
+  const [progress, setProgress] = useState(null);
   const [message, setMessage] = useState(null);
+  // Permite cancelar el extracto en curso.
+  const abortControllerRef = useRef(null);
 
   // La X y Atrás no la cierran mientras se genera: el PDF aparecería con la
   // pantalla ya cerrada.
@@ -278,17 +324,37 @@ export default function StatementModal({ accounts, categories, transactions, wal
       return;
     }
 
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+    setProgress(null);
     setIsGenerating(true);
     try {
-      const result = await downloadStatement({ transactions, accounts, categories, period, range, scope });
+      const result = await downloadStatement({
+        transactions,
+        accounts,
+        categories,
+        period,
+        range,
+        scope,
+        onProgress: setProgress,
+        signal: abortController.signal,
+      });
       setMessage(statementResult(result));
     } catch (error) {
       console.error('Error generando extracto:', error);
       setMessage({ type: 'error', text: userMessage(error, GENERATION_ERROR_TEXT) });
     } finally {
+      abortControllerRef.current = null;
       setIsGenerating(false);
     }
   };
+
+  const handleCancel = () => abortControllerRef.current?.abort();
+
+  // Si la pantalla se va con un extracto en curso (se cambió de vista desde la
+  // barra de abajo), se cancela: seguiría generándose sin nadie que lo vea ni
+  // forma de cancelarlo.
+  useEffect(() => () => abortControllerRef.current?.abort(), []);
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col">
@@ -307,13 +373,13 @@ export default function StatementModal({ accounts, categories, transactions, wal
       >
         <div className="flex items-center gap-4">
           <h2 className="text-white text-xl font-semibold flex-1">Descargar extracto</h2>
-          <button onClick={handleClose} aria-label="Cerrar" className="p-2 -mr-2 text-white/70">
+          <button onClick={handleClose} aria-label="Cerrar" className="p-2 -mr-2 text-soft">
             <X size={24} />
           </button>
         </div>
       </div>
 
-      <div className="flex-1 overflow-auto relative z-10">
+      <div className="over-wallpaper flex-1 overflow-auto relative z-10">
         <div className="px-5 py-6 space-y-7" style={{ paddingBottom: '140px' }}>
           <div>
             <SectionTitle icon={Calendar}>Período</SectionTitle>
@@ -324,7 +390,7 @@ export default function StatementModal({ accounts, categories, transactions, wal
                     key={option.id}
                     onClick={() => handlePeriodChange(option.id)}
                     aria-pressed={period === option.id}
-                    className={`py-3.5 rounded-xl text-sm font-medium transition-all ${period === option.id ? 'bg-[#8b5cf6] text-white' : 'bg-[#262626] text-white'}`}
+                    className={`py-3.5 rounded-xl text-sm font-medium transition-all ${period === option.id ? 'bg-primary text-white' : 'bg-[#262626] text-white'}`}
                   >
                     {option.label}
                   </button>
@@ -338,8 +404,8 @@ export default function StatementModal({ accounts, categories, transactions, wal
             <div className="card p-5 space-y-4">
               <PeriodInputs period={period} inputs={inputs} years={years} onChange={handleInputChange} />
               {preview && (
-                <div className="bg-[#8b5cf6]/10 rounded-xl px-4 py-3 mt-1">
-                  <p className="text-[#8b5cf6] text-xs text-center">{preview}</p>
+                <div className="bg-primary/10 rounded-xl px-4 py-3 mt-1">
+                  <p className="text-primary text-xs text-center">{preview}</p>
                 </div>
               )}
             </div>
@@ -353,12 +419,12 @@ export default function StatementModal({ accounts, categories, transactions, wal
                 aria-pressed={scope.type === SCOPE.ALL}
                 className="w-full p-4 flex items-center gap-3 text-left"
               >
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-[#8b5cf6]/20">
-                  <Layers size={20} className="text-[#8b5cf6]" />
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-primary/20">
+                  <Layers size={20} className="text-primary" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-white font-medium">Todas las cuentas</p>
-                  <p className="text-[#666] text-xs">Extracto completo</p>
+                  <p className="text-muted text-xs">Extracto completo</p>
                 </div>
                 <SelectionMark isSelected={scope.type === SCOPE.ALL} />
               </button>
@@ -369,31 +435,22 @@ export default function StatementModal({ accounts, categories, transactions, wal
           </div>
 
           {message && (
-            <div
-              role="status"
-              className={`rounded-xl px-4 py-3.5 text-sm ${message.type === 'error' ? 'bg-[#ff6b6b]/15 text-[#ff6b6b] border border-[#ff6b6b]/30' : 'bg-[#00d09c]/15 text-[#00d09c] border border-[#00d09c]/30'}`}
-            >
+            <div role="status" className={`bg-[#1a1a1a] rounded-xl px-4 py-3.5 text-sm border ${MESSAGE_STYLE[message.type]}`}>
               {message.text}
             </div>
           )}
 
-          <button
-            onClick={handleGenerate}
-            disabled={isGenerating}
-            className="w-full py-4 rounded-xl bg-[#8b5cf6] text-white font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
-          >
-            {isGenerating ? (
-              <>
-                <LoaderCircle size={20} className="animate-spin" />
-                Generando...
-              </>
-            ) : (
-              <>
-                <FileText size={20} />
-                Descargar PDF
-              </>
-            )}
-          </button>
+          {isGenerating ? (
+            <GenerationProgress progress={progress} onCancel={handleCancel} />
+          ) : (
+            <button
+              onClick={handleGenerate}
+              className="w-full py-4 rounded-xl bg-primary text-white font-semibold flex items-center justify-center gap-2"
+            >
+              <FileText size={20} />
+              Descargar PDF
+            </button>
+          )}
         </div>
       </div>
     </div>

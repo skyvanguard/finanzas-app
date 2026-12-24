@@ -151,4 +151,62 @@ describe('generar y guardar un extracto', () => {
     await expect(download(request)).rejects.toThrow('sin memoria');
     expect(platform.saveFile).not.toHaveBeenCalled();
   });
+
+  describe('avance y cancelación', () => {
+    const abortError = () => new DOMException('Se canceló el extracto', 'AbortError');
+
+    it('le pasa al dibujo el aviso de avance y la señal para cancelar', async () => {
+      const platform = fakes();
+      const download = createStatementDownloader(platform);
+      const onProgress = vi.fn();
+      const { signal } = new AbortController();
+
+      await download({ ...request, onProgress, signal });
+
+      expect(platform.renderPdf.mock.calls[0][1]).toEqual({ onProgress, signal });
+    });
+
+    it('si se cancela mientras se dibuja, lo informa y no guarda nada', async () => {
+      const controller = new AbortController();
+      const renderPdf = vi.fn(async () => {
+        controller.abort();
+        throw abortError();
+      });
+      const platform = { ...fakes(), renderPdf };
+      const download = createStatementDownloader(platform);
+
+      expect(await download({ ...request, signal: controller.signal })).toEqual({ count: 2, outcome: 'aborted' });
+      expect(platform.saveFile).not.toHaveBeenCalled();
+    });
+
+    it('si se cancela justo al terminar el dibujo, tampoco guarda', async () => {
+      const controller = new AbortController();
+      const renderPdf = vi.fn(async () => {
+        controller.abort();
+        return PDF_BASE64;
+      });
+      const platform = { ...fakes(), renderPdf };
+      const download = createStatementDownloader(platform);
+
+      expect(await download({ ...request, signal: controller.signal })).toEqual({ count: 2, outcome: 'aborted' });
+      expect(platform.saveFile).not.toHaveBeenCalled();
+    });
+
+    it('después de cancelar se puede generar otro extracto', async () => {
+      const renderPdf = vi.fn().mockRejectedValueOnce(abortError()).mockResolvedValue(PDF_BASE64);
+      const download = createStatementDownloader({ ...fakes(), renderPdf });
+
+      expect((await download({ ...request, signal: AbortSignal.abort() })).outcome).toBe('aborted');
+      expect(await download(request)).toEqual({ count: 2, outcome: 'downloaded' });
+    });
+
+    it('un "AbortError" que nadie pidió es un fallo, no una cancelación', async () => {
+      const platform = { ...fakes(), renderPdf: vi.fn(async () => Promise.reject(abortError())) };
+      const download = createStatementDownloader(platform);
+
+      await expect(download(request)).rejects.toThrow('Se canceló el extracto');
+      await expect(download({ ...request, signal: new AbortController().signal })).rejects.toThrow('Se canceló el extracto');
+      expect(platform.saveFile).not.toHaveBeenCalled();
+    });
+  });
 });

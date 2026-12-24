@@ -712,4 +712,11 @@ describe('mensaje del resultado', () => {
     expect(result.text).toBe('Extracto generado: 12 movimientos. Si cerraste el menú sin elegir un destino, no se guardó.');
     expect(result.text).not.toMatch(/descarg/i);
   });
+
+  it('si el usuario canceló mientras se generaba, dice que no hay archivo', () => {
+    expect(statementResult({ count: 12, outcome: 'aborted' })).toEqual({
+      type: 'info',
+      text: 'Cancelaste el extracto: no se generó ningún archivo.',
+    });
+  });
 });
