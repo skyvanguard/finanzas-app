@@ -9,6 +9,7 @@ import {
   PenLine,
   Plus,
   Trash2,
+  TriangleAlert,
   Wallet,
   X,
 } from 'lucide-react';
@@ -34,7 +35,9 @@ import {
   parseAmountInput,
   totalsByCurrency,
 } from '../domain/money';
+import { allocationOf } from '../domain/allocation';
 import { userMessage } from '../domain/errors';
+import { isPasteEvent } from '../ui/pasteEvent';
 import { alertDialog, confirmDialog } from '../ui/dialogs';
 import { ACCOUNT_TYPES, DEFAULT_ACCOUNT_COLOR, DEFAULT_COLOR } from '../constants/colors';
 import { ColorPicker } from '../ui/ColorPicker';
@@ -174,8 +177,8 @@ function NewAccountForm({ usedColors, onClose, onSave }) {
             <input
               type="text"
               inputMode={amountInputMode(currency)}
-              value={formatAmountInput(balance, currency, SIGNED)}
-              onChange={(e) => setBalance(e.target.value)}
+              value={balance}
+              onChange={(e) => setBalance(formatAmountInput(e.target.value, currency, { ...SIGNED, previous: balance, isPaste: isPasteEvent(e) }))}
               placeholder="0"
               className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-primary"
             />
@@ -261,8 +264,8 @@ function NewSubaccountForm({ accountId, accountBalance, existingAllocated, curre
             <input
               type="text"
               inputMode={amountInputMode(currency)}
-              value={formatAmountInput(amount, currency)}
-              onChange={(e) => setAmount(e.target.value)}
+              value={amount}
+              onChange={(e) => setAmount(formatAmountInput(e.target.value, currency, { previous: amount, isPaste: isPasteEvent(e) }))}
               placeholder="0"
               className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-primary"
             />
@@ -301,8 +304,7 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
   const Icon = ACCOUNT_TYPES.find((accountType) => accountType.id === account.type)?.icon || Wallet;
   const currency = currencyOf(account);
   const subaccounts = account.subaccounts || [];
-  const totalAllocated = subaccounts.reduce((sum, sub) => sum + (sub.allocated || 0), 0);
-  const unallocated = account.balance - totalAllocated;
+  const { totalAllocated, unallocated, overAllocated } = allocationOf(account);
 
   const startEditingSubaccount = (sub) => {
     setEditingSubaccountId(sub.id);
@@ -399,6 +401,12 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                   />
                 ))}
               </div>
+              {overAllocated > 0 && (
+                <p className="mt-2 flex items-start gap-1.5 text-[#f59e0b] text-xs">
+                  <TriangleAlert size={14} className="shrink-0 mt-px" />
+                  Las subdivisiones suman más que el saldo de la cuenta.
+                </p>
+              )}
             </div>
           )}
 
@@ -433,8 +441,10 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                         <input
                           type="text"
                           inputMode={amountInputMode(currency)}
-                          value={formatAmountInput(editAmount, currency, SIGNED)}
-                          onChange={(e) => setEditAmount(e.target.value)}
+                          value={editAmount}
+                          onChange={(e) =>
+                            setEditAmount(formatAmountInput(e.target.value, currency, { ...SIGNED, previous: editAmount, isPaste: isPasteEvent(e) }))
+                          }
                           placeholder="Monto"
                           className="w-full bg-[#262626] rounded-lg px-3 py-2 text-sm text-white"
                         />
@@ -497,6 +507,19 @@ function AccountCard({ account, onEdit, onDelete, onRefresh, showBalance }) {
                 </div>
                 <span className="text-soft text-sm">
                   {showBalance ? formatListAmount(unallocated, currency) : '••••'}
+                </span>
+              </div>
+            )}
+
+            {/* Un gasto sin subdivisión baja el saldo pero no lo asignado: se muestra cuánto sobra. */}
+            {overAllocated > 0 && (
+              <div className="flex items-center gap-3 py-3 border-b border-[#262626]">
+                <TriangleAlert size={14} className="shrink-0 text-[#f59e0b]" />
+                <div className="flex-1">
+                  <p className="text-[#f59e0b] text-sm">Asignado de más</p>
+                </div>
+                <span className="text-[#f59e0b] text-sm">
+                  {showBalance ? formatListAmount(overAllocated, currency) : '••••'}
                 </span>
               </div>
             )}
@@ -634,8 +657,8 @@ function EditAccountForm({ account, usedColors, onClose, onSave }) {
             <input
               type="text"
               inputMode={amountInputMode(currency)}
-              value={formatAmountInput(balance, currency, SIGNED)}
-              onChange={(e) => setBalance(e.target.value)}
+              value={balance}
+              onChange={(e) => setBalance(formatAmountInput(e.target.value, currency, { ...SIGNED, previous: balance, isPaste: isPasteEvent(e) }))}
               className="w-full bg-[#262626] rounded-xl px-4 py-4 text-white text-xl border-none outline-none focus:ring-2 focus:ring-primary"
             />
             <span className="absolute right-4 top-1/2 -translate-y-1/2 text-muted text-lg">
