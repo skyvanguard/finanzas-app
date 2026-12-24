@@ -214,6 +214,11 @@ const monthAfterPayments = (coveredMonths) => {
   return voted >= afterLastPayment && voted <= latestBelievable ? voted : afterLastPayment;
 };
 
+// Un pago no pudo hacerse después de hoy. Una fecha futura es un error al
+// escribirla (el año, casi siempre) y, tomada tal cual, correría el calendario
+// hasta años adelante; se cuenta como un pago hecho hoy.
+const notAfter = (date, today) => (date > today ? today : date);
+
 /**
  * Mes de la próxima cuota para un préstamo que todavía no lo tiene guardado,
  * deducido de las fechas de sus pagos (ver `monthAfterPayments`). No usa el
@@ -229,9 +234,14 @@ const monthAfterPayments = (coveredMonths) => {
  */
 export const inferNextDueMonth = (loan, payments, today) => {
   const assumed = assumedNextDueMonth(loan.dueDay, today);
-  const dated = payments.filter((payment) => isDate(payment.date)).sort(newestFirst);
-  if (dated.length === 0) return assumed;
-  const inferred = monthAfterPayments(dated.map((payment) => coveredMonth(payment.date, loan.dueDay)));
+  const newestDates = payments
+    .map((payment) => payment.date)
+    .filter(isDate)
+    .map((date) => notAfter(date, today))
+    .sort()
+    .reverse();
+  if (newestDates.length === 0) return assumed;
+  const inferred = monthAfterPayments(newestDates.map((date) => coveredMonth(date, loan.dueDay)));
   const oldestBelievable = addMonths(monthOf(today), -1);
   return !isMonth(inferred) || inferred < oldestBelievable ? assumed : inferred;
 };

@@ -333,6 +333,18 @@ describe('deducir la próxima cuota de un préstamo viejo', () => {
     expect(inferNextDueMonth(loan({ dueDay: 10 }), payments, TODAY)).toBe('2027-03');
   });
 
+  it('un pago con fecha futura cuenta como hecho hoy: un año mal escrito no corre el calendario', () => {
+    const wrongYear = [paid(1, '2026-10-10'), paid(2, '2026-11-10'), paid(3, '2027-11-10')];
+    const farFuture = [paid(1, '2026-10-10'), paid(2, '2026-11-10'), paid(3, '2062-11-10')];
+
+    expect(inferNextDueMonth(loan({ dueDay: 10 }), wrongYear, TODAY)).toBe('2027-01');
+    expect(inferNextDueMonth(loan({ dueDay: 10 }), farFuture, TODAY)).toBe('2027-01');
+  });
+
+  it('un pago cargado con la fecha del vencimiento, unos días adelante, sigue contando', () => {
+    expect(inferNextDueMonth(loan(), [paid(4, '2026-11-27'), paid(5, '2026-12-28')], TODAY)).toBe('2027-01');
+  });
+
   it('fechas con forma de fecha pero imposibles no rompen nada', () => {
     const payments = [paid(1, '2026-13-45'), paid(2, '0000-00-00'), paid(3, '9999-99-99')];
 
