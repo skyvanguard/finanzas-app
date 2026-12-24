@@ -117,14 +117,100 @@ const parseUnsignedInput = (raw, currency) => {
   return integerValue * 10 ** decimals + (parseInt(fraction, 10) || 0);
 };
 
+// --- Montos pegados ---
+
+// El número dentro de un texto pegado, ya sin espacios: "US$1.250,50" ->
+// "1.250,50", "Gs.1.500.000" y "Gs1.500.000" -> "1.500.000", ".5" -> ".5".
+// Puede empezar con un separador (".5"), salvo que venga pegado a una letra o a
+// un dígito: el punto de "Gs." es de la abreviatura, no del número.
+const NUMBER_IN_TEXT = /(?:(?<![A-Za-z\d])[.,])?\d[\d.,]*/;
+// Un separador solo es decimal si lo siguen uno o dos dígitos; seguido de tres
+// ("1.500") es de miles, como lo muestra la app.
+const MAX_PASTED_DECIMALS = 2;
+const ROUND_UP_FROM = 5;
+
+// Posición del separador decimal de un número escrito de corrido, o -1 si no
+// tiene. Con punto y coma, es el que aparece último. Con uno solo, tiene que
+// aparecer una sola vez y con uno o dos dígitos detrás, o sin nada más que
+// ceros delante ("0.125" no puede ser un separador de miles).
+const decimalSeparatorIndex = (number) => {
+  const index = Math.max(number.lastIndexOf('.'), number.lastIndexOf(','));
+  if (index === -1 || number.indexOf(number[index]) !== index) return -1;
+  const hasBothSeparators = number.includes('.') && number.includes(',');
+  const hasOnlyZerosBefore = /^0*$/.test(number.slice(0, index));
+  const digitsAfter = number.length - index - 1;
+  const hasFewDigitsAfter = digitsAfter >= 1 && digitsAfter <= MAX_PASTED_DECIMALS;
+  return hasBothSeparators || hasOnlyZerosBefore || hasFewDigitsAfter ? index : -1;
+};
+
+/**
+ * Monto escrito de corrido (pegado) en cualquier formato usual -> entero en
+ * unidad mínima. "1250.50", "1.250,50", "1,250.50" y "US$ 1250,5" son 125050
+ * centavos. Los decimales de más se redondean; en guaraníes, todos.
+ * @param {string} text
+ * @param {string} [currency]
+ * @returns {number|null} null si el texto no tiene ningún número
+ */
+export const parseFreeAmount = (text, currency = DEFAULT_CURRENCY) => {
+  const number = NUMBER_IN_TEXT.exec(String(text ?? '').replace(/\s/g, ''))?.[0].replace(/[.,]+$/, '');
+  if (!number) return null;
+  const decimals = decimalsOf(currency);
+  const separator = decimalSeparatorIndex(number);
+  const integerDigits = onlyDigits(separator === -1 ? number : number.slice(0, separator));
+  const fractionDigits = separator === -1 ? '' : onlyDigits(number.slice(separator + 1));
+  const kept = fractionDigits.slice(0, decimals).padEnd(decimals, '0');
+  const roundsUp = Number(fractionDigits[decimals] ?? 0) >= ROUND_UP_FROM;
+  return (parseInt(integerDigits + kept, 10) || 0) + (roundsUp ? 1 : 0);
+};
+
+// Lo que se agregó al pasar de `previous` a `next`: lo que queda de `next` al
+// quitarle el principio y el final que comparte con `previous`.
+const insertedText = (previous, next) => {
+  let start = 0;
+  while (start < previous.length && start < next.length && previous[start] === next[start]) start += 1;
+  let end = 0;
+  const longestEnd = Math.min(previous.length, next.length) - start;
+  while (end < longestEnd && previous[previous.length - 1 - end] === next[next.length - 1 - end]) end += 1;
+  return next.slice(start, next.length - end);
+};
+
+// Un monto pegado trae sus propios separadores. Se lo reconoce porque el
+// navegador avisa que fue un pegado (`isPaste`) o, si no avisa (algunos teclados
+// de teléfono pegan como si teclearan), porque de golpe entra más de un
+// carácter: tecleando se agrega uno por vez.
+// Si lo pegado es un trozo de lo que ya estaba ("1.25" sobre "1.250,50") no
+// queda nada insertado para mirar: con el aviso del navegador, decide el texto entero.
+const isPastedAmount = (previous, next, isPaste) => {
+  const inserted = insertedText(previous, next);
+  if (isPaste && inserted === '') return /[.,]/.test(next);
+  return /[.,]/.test(inserted) && (isPaste || inserted.length > 1);
+};
+
 /**
  * Texto del input mientras se escribe. Guaraníes: solo dígitos con separador
  * de miles. Dólares: además una coma decimal con hasta dos dígitos. Con
  * `allowNegative` (saldos de cuentas) se conserva un "-" inicial.
+ *
+ * `previous` es lo que el input mostraba antes del cambio. Con él se reconoce
+ * un monto pegado ("1250.50"), que se lee con sus propios separadores en vez de
+ * tomar el punto como separador de miles. `isPaste` es true cuando el navegador
+ * avisó que el cambio fue un pegado (`isPasteEvent`).
+ * @param {string} text lo que quedó en el input
+ * @param {string} [currency]
+ * @param {{ allowNegative?: boolean, previous?: string, isPaste?: boolean }} [options]
+ * @returns {string}
  */
-export const formatAmountInput = (text, currency = DEFAULT_CURRENCY, { allowNegative = false } = {}) => {
+export const formatAmountInput = (
+  text,
+  currency = DEFAULT_CURRENCY,
+  { allowNegative = false, previous, isPaste = false } = {},
+) => {
   if (!text) return '';
   const [sign, raw] = splitSign(text, allowNegative);
+  if (typeof previous === 'string' && isPastedAmount(previous, String(text), isPaste)) {
+    const pasted = parseFreeAmount(raw, currency);
+    if (pasted !== null) return sign + formatAmount(pasted, currency);
+  }
   return sign + formatUnsignedInput(raw, currency);
 };
 

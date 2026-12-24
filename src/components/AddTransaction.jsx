@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowLeftRight, ChevronDown, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { addTransaction, addTransfer } from '../db/database';
 import { userMessage } from '../domain/errors';
+import { isPasteEvent } from '../ui/pasteEvent';
 import { alertDialog } from '../ui/dialogs';
 import {
   CURRENCIES,
@@ -154,7 +155,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
   // Guarda el texto ya formateado en la moneda de la cuenta: separador de miles
   // y, en dólares, coma decimal con hasta dos dígitos.
   const handleAmountChange = (e) => {
-    setAmount(formatAmountInput(e.target.value, currency));
+    setAmount(formatAmountInput(e.target.value, currency, { previous: amount, isPaste: isPasteEvent(e) }));
   };
 
   // Al elegir categoría se autocompleta el monto si está vacío. La descripción se
@@ -234,7 +235,7 @@ export default function AddTransaction({ accounts, categories, onClose, onSave }
             <input
               type="text"
               inputMode={amountInputMode(currency)}
-              value={formatAmountInput(amount, currency)}
+              value={amount}
               onChange={handleAmountChange}
               placeholder="0"
               className="w-full bg-[#262626] rounded-xl px-4 py-4 text-2xl font-bold text-center text-white border-none outline-none focus:ring-2 focus:ring-primary"

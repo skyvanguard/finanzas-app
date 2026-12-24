@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Eye, EyeOff, PenLine, Plus, Tag, Trash2, TrendingDown, TrendingUp } from 'lucide-react';
 import { addCategory, deleteCategory, updateCategory } from '../db/database';
-import { currencyUnit, formatAmount, formatAmountInput, parseAmountInput } from '../domain/money';
+import { amountToInput, currencyUnit, formatAmount, formatAmountInput, parseAmountInput } from '../domain/money';
 import { userMessage } from '../domain/errors';
+import { isPasteEvent } from '../ui/pasteEvent';
 import { alertDialog, confirmDialog } from '../ui/dialogs';
 import { DEFAULT_COLOR } from '../constants/colors';
 import { ColorPicker } from '../ui/ColorPicker';
@@ -62,7 +63,7 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
       type: category.type,
       color: category.color,
       isFixed: category.isFixed || false,
-      defaultAmount: category.defaultAmount ? String(category.defaultAmount) : '',
+      defaultAmount: category.defaultAmount ? amountToInput(category.defaultAmount, CATEGORY_CURRENCY) : '',
     });
     setShowForm(true);
   };
@@ -256,8 +257,13 @@ export default function Categories({ categories, onRefresh, showBalance, toggleB
                 <input
                   type="text"
                   inputMode="numeric"
-                  value={formatAmountInput(formData.defaultAmount, CATEGORY_CURRENCY)}
-                  onChange={(e) => setFormData({ ...formData, defaultAmount: e.target.value })}
+                  value={formData.defaultAmount}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      defaultAmount: formatAmountInput(e.target.value, CATEGORY_CURRENCY, { previous: formData.defaultAmount, isPaste: isPasteEvent(e) }),
+                    })
+                  }
                   placeholder="0"
                   className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white border-none outline-none focus:ring-2 focus:ring-primary"
                 />
