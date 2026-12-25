@@ -1,9 +1,7 @@
-import { useMemo, useState } from 'react';
-import { format, isValid, parseISO } from 'date-fns';
-import { es } from 'date-fns/locale';
+import { useState } from 'react';
+import { format } from 'date-fns';
 import {
   Check,
-  ChevronDown,
   CreditCard,
   Eye,
   EyeOff,
@@ -12,7 +10,7 @@ import {
   Trash2,
   TriangleAlert,
 } from 'lucide-react';
-import { addLoan, deleteLoan, editLoan, payLoanInstallment } from '../db/database';
+import { addLoan, deleteLoan, editLoan } from '../db/database';
 import { userMessage } from '../domain/errors';
 import {
   assumedNextDueMonth,
@@ -23,6 +21,7 @@ import {
   nextDueDateOf,
   nextDueMonthOf,
 } from '../domain/loanSchedule';
+import { formatDueDate, formatMonth } from '../ui/dateLabels';
 import { isPasteEvent } from '../ui/pasteEvent';
 import { alertDialog, confirmDialog } from '../ui/dialogs';
 import { dueLabel } from '../ui/dueLabel';
@@ -43,6 +42,7 @@ import {
   sumByCurrency,
 } from '../domain/money';
 import { FormModal } from './FormModal';
+import { LoanPaymentModal } from './LoanPaymentModal';
 
 // Con esta cantidad de días (o menos) hasta el vencimiento, la cuota se resalta.
 const DUE_SOON_DAYS = 5;
@@ -97,14 +97,6 @@ const formNextDueMonth = (form, today) => {
   const isDueDayValid = dueDay !== null && dueDay >= MIN_DUE_DAY && dueDay <= MAX_DUE_DAY;
   return isDueDayValid ? assumedNextDueMonth(dueDay, today) : monthOf(today);
 };
-
-// "28 dic 2026" y "dic 2026". Un préstamo con datos absurdos (por ejemplo, de un
-// backup editado a mano) puede dar una fecha imposible: se muestra una raya en
-// vez de dejar la vista sin dibujar.
-const NO_DATE = '—';
-const formatWith = (date, pattern) => (isValid(date) ? format(date, pattern, { locale: es }) : NO_DATE);
-const formatDueDate = (date) => formatWith(parseISO(date), 'd MMM yyyy');
-const formatMonth = (month) => (isMonth(month) ? formatWith(parseISO(`${month}-01`), 'MMM yyyy') : NO_DATE);
 
 // Valida el formulario y arma los datos del préstamo tal como se guardan.
 // Devuelve { error } con un mensaje para el usuario, o { data } si todo está bien.
@@ -165,14 +157,11 @@ const createEmptyForm = (accounts) => ({
 // Préstamos en cuotas: resumen mensual, préstamos activos con su progreso,
 // préstamos ya pagados y los modales para crear, editar y registrar una cuota.
 export default function Loans({ loans, accounts, onRefresh, showBalance, toggleBalance }) {
-  const [processingId, setProcessingId] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingLoan, setEditingLoan] = useState(null);
   const [payingLoan, setPayingLoan] = useState(null);
-  const [paymentAccountId, setPaymentAccountId] = useState('');
-  const [paymentSubaccountId, setPaymentSubaccountId] = useState('');
   const [formData, setFormData] = useState(createEmptyForm(accounts));
   const today = getLocalDate();
 
@@ -187,50 +176,9 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
     setFormData(createEmptyForm(accounts));
   };
 
-  // Abre el modal de pago (solo si quedan cuotas) con la cuenta del préstamo preseleccionada.
+  // Abre el modal de pago, solo si quedan cuotas.
   const openPaymentModal = (loan) => {
-    if (loan.paidInstallments >= loan.totalInstallments) return;
-    setPayingLoan(loan);
-    // La cuenta guardada en el préstamo puede haberse borrado: preseleccionarla
-    // dejaría el desplegable mostrando otra cuenta mientras el pago va a la borrada.
-    // Además tiene que ser de la moneda del préstamo; si no, va la primera de esa moneda.
-    const compatibleAccounts = accountsInCurrency(accounts, currencyOf(loan));
-    const loanAccountUsable = compatibleAccounts.some((account) => account.id === loan.accountId);
-    setPaymentAccountId(loanAccountUsable ? loan.accountId : compatibleAccounts[0]?.id || '');
-    setPaymentSubaccountId('');
-  };
-
-  // Moneda del préstamo que se está pagando y cuentas que pueden pagarlo.
-  const paymentCurrency = currencyOf(payingLoan);
-  const paymentUnit = currencyUnit(paymentCurrency);
-  const paymentAccounts = useMemo(
-    () => accountsInCurrency(accounts, paymentCurrency),
-    [accounts, paymentCurrency],
-  );
-  const paymentAccount = useMemo(
-    () => paymentAccounts.find((account) => account.id === Number(paymentAccountId)),
-    [paymentAccounts, paymentAccountId],
-  );
-  const paymentSubaccounts = paymentAccount?.subaccounts || [];
-
-  // Registra la cuota como gasto en la cuenta elegida y luego suma una cuota pagada al préstamo.
-  const handlePayment = async () => {
-    if (!payingLoan || !paymentAccount || processingId !== null) return;
-    setProcessingId(payingLoan.id);
-    try {
-      await payLoanInstallment(payingLoan.id, {
-        accountId: paymentAccount.id,
-        subaccountId: toInteger(paymentSubaccountId),
-        date: format(new Date(), 'yyyy-MM-dd'),
-      });
-      setPayingLoan(null);
-      onRefresh();
-    } catch (error) {
-      console.error('Error al registrar la cuota:', error);
-      alertDialog(userMessage(error, 'Error al procesar'));
-    } finally {
-      setProcessingId(null);
-    }
+    if (loan.paidInstallments < loan.totalInstallments) setPayingLoan(loan);
   };
 
   // Valida el formulario y, si está bien, ejecuta `save(data)`. Mientras guarda el
@@ -292,11 +240,6 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
     if (isSaving) return;
     setEditingLoan(null);
     resetForm();
-  };
-
-  const closePaymentModal = () => {
-    if (processingId !== null) return;
-    setPayingLoan(null);
   };
 
   const openEditModal = (loan) => {
@@ -552,7 +495,6 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
             // Una cuota vencida va en el rojo de los avisos; una próxima, en el naranja de la vista.
             const dueTextClass = isOverdue ? 'text-[#ff6b6b]' : 'text-[#f59e0b]';
             const dueTintClass = isOverdue ? 'bg-[#ff6b6b]/20' : 'bg-[#f59e0b]/20';
-            const isProcessing = processingId === loan.id;
             const loanCurrency = currencyOf(loan);
 
             return (
@@ -631,17 +573,10 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
 
                   <button
                     onClick={() => openPaymentModal(loan)}
-                    disabled={isProcessing}
-                    className="w-full py-3 bg-[#f59e0b] text-white font-semibold rounded-xl disabled:opacity-50 flex items-center justify-center gap-2"
+                    className="w-full py-3 bg-[#f59e0b] text-white font-semibold rounded-xl flex items-center justify-center gap-2"
                   >
-                    {isProcessing ? (
-                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    ) : (
-                      <>
-                        <Check size={18} />
-                        Registrar Cuota {loan.paidInstallments + 1}
-                      </>
-                    )}
+                    <Check size={18} />
+                    Registrar Cuota {loan.paidInstallments + 1}
                   </button>
                 </div>
               </div>
@@ -720,93 +655,16 @@ export default function Loans({ loans, accounts, onRefresh, showBalance, toggleB
         </FormModal>
       )}
 
-      {/* Registrar el pago de la próxima cuota */}
       {payingLoan && (
-        <FormModal isOpen={!!payingLoan} onClose={closePaymentModal} title="Registrar Cuota">
-          <div className="px-5 py-6 space-y-5">
-            <div className="bg-[#262626] rounded-xl p-4 text-center">
-              <p className="text-soft text-sm">
-                Cuota {payingLoan.paidInstallments + 1}/{payingLoan.totalInstallments}
-              </p>
-              <p className="text-white text-2xl font-bold mt-1">
-                {formatAmount(payingLoan.monthlyPayment, paymentCurrency)}{' '}
-                <span className="text-muted text-base">{paymentUnit}</span>
-              </p>
-              <p className="text-[#f59e0b] text-sm mt-1">{payingLoan.name}</p>
-              <p className="text-soft text-xs mt-1">Vence el {formatDueDate(nextDueDateOf(payingLoan, today))}</p>
-            </div>
-
-            <div>
-              <label className="text-soft text-sm mb-2 block">Cuenta de pago</label>
-              {paymentAccounts.length === 0 ? (
-                <p className="bg-[#262626] rounded-xl px-4 py-3.5 text-soft text-sm">
-                  No tienes cuentas en {currencyNameLower(paymentCurrency)} para pagar esta cuota.
-                </p>
-              ) : (
-                <div className="relative">
-                  <select
-                    value={paymentAccountId}
-                    onChange={(e) => {
-                      setPaymentAccountId(e.target.value);
-                      setPaymentSubaccountId('');
-                    }}
-                    className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white appearance-none cursor-pointer border-none outline-none"
-                  >
-                    {paymentAccounts.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.name} ({formatAmount(account.balance, paymentCurrency)} {paymentUnit})
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    size={18}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-                  />
-                </div>
-              )}
-            </div>
-
-            {paymentSubaccounts.length > 0 && (
-              <div>
-                <label className="text-soft text-sm mb-2 block">Subdivisión</label>
-                <div className="relative">
-                  <select
-                    value={paymentSubaccountId}
-                    onChange={(e) => setPaymentSubaccountId(e.target.value)}
-                    className="w-full bg-[#262626] rounded-xl px-4 py-3.5 text-white appearance-none cursor-pointer border-none outline-none"
-                  >
-                    <option value="">General (sin subdivisión)</option>
-                    {paymentSubaccounts.map((subaccount) => (
-                      <option key={subaccount.id} value={subaccount.id}>
-                        {subaccount.name} ({formatAmount(subaccount.allocated, paymentCurrency)} {paymentUnit})
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    size={18}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className="flex gap-3 pt-4 pb-8">
-              <button
-                onClick={closePaymentModal}
-                className="flex-1 py-4 rounded-xl bg-[#262626] text-white font-medium"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={handlePayment}
-                disabled={processingId === payingLoan?.id || !paymentAccount}
-                className="flex-1 py-4 rounded-xl bg-[#f59e0b] text-white font-semibold disabled:opacity-50"
-              >
-                {processingId === payingLoan?.id ? 'Procesando...' : 'Confirmar Pago'}
-              </button>
-            </div>
-          </div>
-        </FormModal>
+        <LoanPaymentModal
+          loan={payingLoan}
+          accounts={accounts}
+          onClose={() => setPayingLoan(null)}
+          onPaid={() => {
+            setPayingLoan(null);
+            onRefresh();
+          }}
+        />
       )}
     </div>
   );
