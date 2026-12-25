@@ -141,6 +141,8 @@ const isFromBeforeLoan = (transaction, loan) => {
 // cargó el pago. Si hay dos iguales no se adivina.
 const loanOfUnlinkedPayment = (transaction, loans) => {
   if (transaction.type !== 'expense' || isLoanPayment(transaction)) return null;
+  // Un gasto que registra un pago del mes ya dice de qué es.
+  if (Number.isInteger(transaction.monthlyPaymentId)) return null;
   const installment = installmentOf(transaction);
   if (!installment) return null;
   const candidates = loans.filter(

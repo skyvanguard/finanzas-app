@@ -171,6 +171,12 @@ describe('vincular pagos viejos con su préstamo', () => {
     expect(linkLoanPayments(transactions, [loan()])).toEqual([]);
   });
 
+  it('un gasto que registra un pago del mes no se toma por una cuota, se llame como se llame', () => {
+    const monthlyPayment = payment(10, 1, { monthlyPaymentId: 3, paymentMonth: '2026-01' });
+
+    expect(linkLoanPayments([monthlyPayment], [loan()])).toEqual([]);
+  });
+
   it('con dos préstamos iguales no adivina cuál es', () => {
     const loans = [loan({ id: 1 }), loan({ id: 2 })];
 
