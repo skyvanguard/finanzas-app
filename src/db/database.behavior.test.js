@@ -170,7 +170,7 @@ describe('exportar e importar', () => {
 
     expect(await other.getAccounts()).toEqual(exported.accounts);
     expect(await other.getTransactions()).toEqual(exported.transactions);
-    expect(exported.version).toBe('1.3.0');
+    expect(exported.version).toBe('1.4.0');
   });
 });
 

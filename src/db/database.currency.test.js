@@ -131,10 +131,10 @@ describe('totales del mes', () => {
 });
 
 describe('backups', () => {
-  it('se exportan como versión 1.3.0 con la moneda de cada cuenta', async () => {
+  it('se exportan como versión 1.4.0 con la moneda de cada cuenta', async () => {
     await createAccounts();
     const exported = JSON.parse(await db.exportData());
-    expect(exported.version).toBe('1.3.0');
+    expect(exported.version).toBe('1.4.0');
     expect(exported.accounts.map((account) => account.currency)).toEqual(['PYG', 'USD', 'USD']);
   });
 

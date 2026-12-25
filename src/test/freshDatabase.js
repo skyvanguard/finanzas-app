@@ -9,3 +9,10 @@ export const freshDatabase = async () => {
   return import('../db/database.js');
 };
 
+
+// Lo mismo, con las funciones de los pagos del mes sobre esa misma base.
+export const freshPaymentsDatabase = async () => {
+  const database = await freshDatabase();
+  const payments = await import('../db/monthlyPaymentsDb.js');
+  return { ...database, ...payments };
+};

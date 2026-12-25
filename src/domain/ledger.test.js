@@ -86,7 +86,8 @@ describe('minNewAccountId', () => {
 describe('parseBackup', () => {
   it('completa las listas que faltan', () => {
     expect(parseBackup({ accounts: [{ id: 1 }] })).toEqual({
-      accounts: [{ id: 1 }], categories: [], transactions: [], loans: [], incomes: [], settings: [],
+      accounts: [{ id: 1 }], categories: [], transactions: [], loans: [], incomes: [], monthlyPayments: [], settings: [],
+      hasMonthlyPayments: false,
     });
   });
 

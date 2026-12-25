@@ -5,12 +5,26 @@ import { BusinessRuleError } from './errors';
 import { accountIdsOf } from './ledger';
 import { LOAN_SCHEDULE_KEY, isMonth, withoutLoanLink, withoutNextDueMonth } from './loanSchedule';
 import { currencyOf, isCurrency } from './money';
+import {
+  BUDGETS_KEY,
+  GROUP_COLORS_KEY,
+  isMonthlyPaymentMovement,
+  sanitizeBudgets,
+  sanitizeGroupColors,
+  sanitizePayment,
+  withExistingRemembered,
+  withoutPaymentLink,
+} from './monthlyPayments';
 import { safeHexColor } from '../utils/safeColor';
 
-export const DATA_STORES = ['accounts', 'categories', 'transactions', 'loans', 'incomes'];
+// Las listas que tuvo la app desde el principio: un archivo sin ninguna de ellas
+// no es un backup.
+const CORE_STORES = ['accounts', 'categories', 'transactions', 'loans', 'incomes'];
+export const PAYMENTS_STORE = 'monthlyPayments';
+export const DATA_STORES = [...CORE_STORES, PAYMENTS_STORE];
 export const SETTINGS_STORE = 'settings';
 // Registros que pueden traer `currency`; si la traen, tiene que ser conocida.
-const STORES_WITH_CURRENCY = ['accounts', 'transactions', 'loans'];
+const STORES_WITH_CURRENCY = ['accounts', 'transactions', 'loans', PAYMENTS_STORE];
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -90,14 +104,17 @@ const withSafeThemeColors = (setting) => {
 const LOAN_SCHEDULE_SINCE = [1, 3, 0];
 const VERSION_PATTERN = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
 
-// true si el backup lo escribió una app que ya manejaba esos datos. Sin versión
+// true si el backup es de ese formato o de uno posterior. Sin versión
 // reconocible se toma por un backup anterior.
-const hasLoanSchedule = (version) => {
+const isFormatAtLeast = (version, since) => {
   if (typeof version !== 'string' || !VERSION_PATTERN.test(version)) return false;
   const parts = version.split('.').map(Number);
-  const firstDifferent = parts.findIndex((part, index) => part !== LOAN_SCHEDULE_SINCE[index]);
-  return firstDifferent === -1 || parts[firstDifferent] > LOAN_SCHEDULE_SINCE[firstDifferent];
+  const firstDifferent = parts.findIndex((part, index) => part !== since[index]);
+  return firstDifferent === -1 || parts[firstDifferent] > since[firstDifferent];
 };
+
+// true si el backup lo escribió una app que ya manejaba esos datos.
+const hasLoanSchedule = (version) => isFormatAtLeast(version, LOAN_SCHEDULE_SINCE);
 
 // Un `loanId` se usa como clave para buscar el préstamo al borrar el pago: solo
 // se conserva si es el id de un préstamo del backup. Uno que apunta a un
@@ -129,16 +146,93 @@ const withSafeLoanSchedule = ({ transactions, loans, settings }, version) => {
   };
 };
 
+// --- Pagos del mes: la lista y el vínculo de cada movimiento con su pago ---
+
+// Primer formato de backup que trae la lista de pagos del mes.
+const MONTHLY_PAYMENTS_SINCE = [1, 4, 0];
+const PAYMENT_SETTINGS = new Map([
+  [GROUP_COLORS_KEY, sanitizeGroupColors],
+  [BUDGETS_KEY, sanitizeBudgets],
+]);
+const PAYMENT_MOVEMENT_TYPES = ['expense', 'transfer'];
+
+const hasPaymentLink = (transaction) => 'monthlyPaymentId' in transaction || 'paymentMonth' in transaction;
+
+// El vínculo decide qué pago queda hecho en qué mes: solo se conserva entero,
+// en un gasto o una transferencia, y si apunta a un pago del backup que es de
+// la misma moneda que el movimiento.
+const withSafePaymentLink = (paymentsById) => (transaction) => {
+  if (!hasPaymentLink(transaction)) return transaction;
+  const payment = paymentsById.get(transaction.monthlyPaymentId);
+  const isSound =
+    isMonthlyPaymentMovement(transaction) &&
+    payment !== undefined &&
+    currencyOf(payment) === currencyOf(transaction) &&
+    PAYMENT_MOVEMENT_TYPES.includes(transaction.type);
+  return isSound ? transaction : withoutPaymentLink(transaction);
+};
+
+// Un id más grande que esto deja trabado el generador de claves de IndexedDB, y
+// después ya no se puede agregar ningún pago.
+const MAX_PAYMENT_ID = 2 ** 31;
+const hasPaymentId = (payment) => Number.isInteger(payment.id);
+
+// El id es la clave del pago: si no es un entero positivo razonable se quita y la base le da uno.
+const withSafePaymentId = (payment) => {
+  if (hasPaymentId(payment) && payment.id > 0 && payment.id <= MAX_PAYMENT_ID) return payment;
+  const { id: _removed, ...rest } = payment;
+  return rest;
+};
+
+// Primero los que traen id: si uno sin id se guardara antes, la base podría
+// darle el id de otro que viene después en el archivo.
+const explicitIdsFirst = (payments) => [
+  ...payments.filter(hasPaymentId),
+  ...payments.filter((payment) => !hasPaymentId(payment)),
+];
+
+const withSafePaymentSetting = (setting) =>
+  PAYMENT_SETTINGS.has(setting.key) ? { ...setting, value: PAYMENT_SETTINGS.get(setting.key)(setting.value) } : setting;
+
+// Un backup de un formato anterior no trae la lista. Si sus movimientos traen el
+// vínculo (porque antes pasaron por esta versión), apunta a pagos que el archivo
+// no tiene: se quita, junto con los ajustes de los pagos.
+const withoutMonthlyPayments = ({ transactions, settings }) => ({
+  monthlyPayments: [],
+  transactions: transactions.map((transaction) =>
+    hasPaymentLink(transaction) ? withoutPaymentLink(transaction) : transaction,
+  ),
+  settings: settings.filter((setting) => !PAYMENT_SETTINGS.has(setting.key)),
+});
+
+const withSafeMonthlyPayments = (backup, hasMonthlyPayments) => {
+  if (!hasMonthlyPayments) return withoutMonthlyPayments(backup);
+  const monthlyPayments = explicitIdsFirst(
+    backup.monthlyPayments
+      .map(sanitizePayment)
+      .map(withSafePaymentId)
+      .map((payment) => withExistingRemembered(payment, backup.accounts, backup.categories)),
+  );
+  const paymentsById = new Map(monthlyPayments.filter(hasPaymentId).map((payment) => [payment.id, payment]));
+  return {
+    monthlyPayments,
+    transactions: backup.transactions.map(withSafePaymentLink(paymentsById)),
+    settings: backup.settings.map(withSafePaymentSetting),
+  };
+};
+
 /**
  * Devuelve el backup con todas las listas presentes (vacías si faltan) o lanza
  * un error que explica qué está mal.
+ * `hasMonthlyPayments` dice si el archivo es de un formato que ya trae los pagos
+ * del mes; si no, quien importa conserva los que tenga.
  * @param {unknown} data contenido ya parseado del JSON
- * @returns {{ accounts: object[], categories: object[], transactions: object[], loans: object[], incomes: object[], settings: object[] }}
+ * @returns {{ accounts: object[], categories: object[], transactions: object[], loans: object[], incomes: object[], monthlyPayments: object[], settings: object[], hasMonthlyPayments: boolean }}
  */
 export const parseBackup = (data) => {
   if (!isRecord(data)) throw new BusinessRuleError('El backup no es válido: no es un objeto JSON');
   // Un JSON de otra cosa (p. ej. `{}`) no debe tomarse como "backup vacío" y borrar todo.
-  if (!DATA_STORES.some((store) => store in data)) {
+  if (!CORE_STORES.some((store) => store in data)) {
     throw new BusinessRuleError('El backup no es válido: no tiene datos de cuentas, movimientos ni categorías');
   }
 
@@ -156,12 +250,19 @@ export const parseBackup = (data) => {
     { transactions: backup.transactions, loans: backup.loans, settings },
     data.version,
   );
+  const hasMonthlyPayments = isFormatAtLeast(data.version, MONTHLY_PAYMENTS_SINCE);
+  const payments = withSafeMonthlyPayments(
+    { ...backup, transactions: loanSchedule.transactions, settings: loanSchedule.settings },
+    hasMonthlyPayments,
+  );
   return {
     ...backup,
     accounts: backup.accounts.map(withSafeAccountColors),
     categories: backup.categories.map(withSafeColor),
-    transactions: loanSchedule.transactions,
+    transactions: payments.transactions,
     loans: loanSchedule.loans,
-    settings: loanSchedule.settings.map(withSafeThemeColors).map(withSafeWallpaper),
+    monthlyPayments: payments.monthlyPayments,
+    settings: payments.settings.map(withSafeThemeColors).map(withSafeWallpaper),
+    hasMonthlyPayments,
   };
 };
