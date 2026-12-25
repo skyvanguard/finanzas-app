@@ -25,9 +25,12 @@ const MIME = {
   '.json': 'application/json', '.webmanifest': 'application/manifest+json',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml',
 };
+// La pestaña de la vista `loans` se llama "Pagos" desde la 1.5.0 y "Préstamos"
+// en los builds anteriores (donde además muestra otra cosa: contra uno de esos,
+// esa captura difiere a propósito).
 const VIEWS = [
   ['Inicio', 'dashboard'], ['Historial', 'transactions'], ['Cuentas', 'accounts'],
-  ['Categ.', 'categories'], ['Préstamos', 'loans'], ['Ajustes', 'settings'],
+  ['Categ.', 'categories'], [/^(Pagos|Préstamos)$/, 'loans'], ['Ajustes', 'settings'],
 ];
 
 const serve = (root) => new Promise((ok) => {

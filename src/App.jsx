@@ -10,7 +10,7 @@ import Dashboard from './components/Dashboard';
 import Transactions from './components/Transactions';
 import Accounts from './components/Accounts';
 import Categories from './components/Categories';
-import Loans from './components/Loans';
+import Payments from './components/Payments';
 import Settings from './components/Settings';
 import AddTransaction from './components/AddTransaction';
 import Navigation from './components/Navigation';
@@ -19,7 +19,17 @@ import { useHideOnScroll } from './ui/useHideOnScroll';
 
 // Contenido principal: fondo de pantalla, vista activa, botón flotante y navegación.
 function AppContent() {
-  const { isLoading, accounts, categories, loans, transactions, refresh } = useFinances();
+  const {
+    isLoading,
+    hasStartupError,
+    accounts,
+    categories,
+    loans,
+    transactions,
+    monthlyPayments,
+    paymentSettings,
+    refresh,
+  } = useFinances();
   const [currentView, setCurrentView] = useState(ROOT_VIEW);
   const [showAddTransaction, setShowAddTransaction] = useState(false);
   // Botón Atrás (Android y navegador): cierra la capa de más arriba, si no vuelve
@@ -79,6 +89,22 @@ function AppContent() {
     );
   }
 
+  // Sin la base abierta no se dibuja ninguna vista: se verían vacías, como si
+  // los datos se hubieran perdido, y cargar algo ahí no tendría dónde guardarse.
+  if (hasStartupError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center px-8 bg-[#121212]">
+        <div role="alert" className="text-center max-w-sm">
+          <p className="text-white text-lg font-semibold">No se pudieron abrir tus datos</p>
+          <p className="text-soft text-sm mt-3">
+            Tus datos no se borraron: siguen guardados en este dispositivo. Cierra la app por completo y vuelve a
+            abrirla. Si sigue pasando, instala la última versión de la app.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const renderView = () => {
     const toggleBalance = (view) =>
       setVisibleBalances((prev) => ({ ...prev, [view]: !prev[view] }));
@@ -123,9 +149,11 @@ function AppContent() {
         );
       case 'loans':
         return (
-          <Loans
+          <Payments
             key="loans"
             {...commonProps}
+            monthlyPayments={monthlyPayments}
+            paymentSettings={paymentSettings}
             showBalance={visibleBalances.loans}
             toggleBalance={() => toggleBalance('loans')}
           />

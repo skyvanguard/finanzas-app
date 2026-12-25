@@ -22,6 +22,8 @@ import {
 } from '../domain/accountNames';
 import { userMessage } from '../domain/errors';
 import { isLoanPayment } from '../domain/loanSchedule';
+import { isMonthlyPaymentMovement } from '../domain/monthlyPayments';
+import { formatMonthLong } from '../ui/dateLabels';
 import { isPasteEvent } from '../ui/pasteEvent';
 import { alertDialog, confirmDialog } from '../ui/dialogs';
 import {
@@ -54,6 +56,16 @@ const fetchMonthTransactions = (date) => {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   return getTransactions({ startDate: `${year}-${month}-01`, endDate: `${year}-${month}-31` });
+};
+
+// Pregunta antes de borrar un movimiento. Borrar el pago de una cuota la devuelve
+// al préstamo, y borrar el movimiento de un pago del mes lo deja pendiente.
+const deleteQuestion = (transaction) => {
+  if (isLoanPayment(transaction)) return '¿Eliminar este pago? La cuota volverá a quedar pendiente en el préstamo.';
+  if (isMonthlyPaymentMovement(transaction)) {
+    return '¿Eliminar este movimiento? El pago volverá a quedar pendiente en la lista de pagos del mes.';
+  }
+  return '¿Eliminar esta transacción?';
 };
 
 // Día 1 del mes de `date` corrido `delta` meses. Se navega siempre desde el día 1:
@@ -119,12 +131,11 @@ export default function Transactions({ accounts, categories, transactions: appTr
 
   const sortedDates = Object.keys(groupedTransactions).sort((a, b) => new Date(b) - new Date(a));
 
-  // Borrar el pago de una cuota la devuelve al préstamo: se avisa antes.
+  // Borrar el pago de una cuota la devuelve al préstamo, y borrar el movimiento
+  // de un pago del mes lo deja pendiente en la lista: se avisa antes.
   const handleDelete = async (id) => {
     const transaction = transactions.find((item) => item.id === id);
-    const question = isLoanPayment(transaction)
-      ? '¿Eliminar este pago? La cuota volverá a quedar pendiente en el préstamo.'
-      : '¿Eliminar esta transacción?';
+    const question = deleteQuestion(transaction);
     if (!(await confirmDialog(question, { confirmLabel: 'Eliminar', isDanger: true }))) return;
     try {
       await deleteTransaction(id);
@@ -367,6 +378,7 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
   const [saving, setSaving] = useState(false);
   // El pago de una cuota sigue siendo un gasto de su préstamo: no cambia de tipo.
   const isPaymentOfLoan = isLoanPayment(transaction);
+  const isPaymentOfMonth = isMonthlyPaymentMovement(transaction);
 
   const filteredCategories = categories.filter((category) => category.type === type);
   const isTransfer = type === 'transfer';
@@ -435,15 +447,18 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
               <TrendingDown size={18} />
               Gasto
             </button>
-            <button
-              type="button"
-              onClick={() => handleTypeChange('income')}
-              aria-pressed={type === 'income'}
-              className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'income' ? 'bg-income text-white' : 'bg-[#262626] text-muted'}`}
-            >
-              <TrendingUp size={18} />
-              Ingreso
-            </button>
+            {/* El movimiento de un pago del mes puede ser un gasto o una transferencia, no un ingreso. */}
+            {!isPaymentOfMonth && (
+              <button
+                type="button"
+                onClick={() => handleTypeChange('income')}
+                aria-pressed={type === 'income'}
+                className={`flex-1 py-3 rounded-xl flex items-center justify-center gap-1.5 font-medium text-sm ${type === 'income' ? 'bg-income text-white' : 'bg-[#262626] text-muted'}`}
+              >
+                <TrendingUp size={18} />
+                Ingreso
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleTypeChange('transfer')}
@@ -454,6 +469,12 @@ function EditTransactionModal({ transaction, accounts, categories, onClose, onSa
               Transf.
             </button>
           </div>
+        )}
+        {isPaymentOfMonth && (
+          <p className="bg-[#262626] rounded-xl px-4 py-3 text-soft text-sm">
+            Registra un pago de {formatMonthLong(transaction.paymentMonth)} en la lista de pagos del mes. Si lo
+            eliminas, ese pago vuelve a quedar pendiente.
+          </p>
         )}
 
         <div>

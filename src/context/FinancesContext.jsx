@@ -11,6 +11,9 @@ import {
   initDB,
   seedInitialData,
 } from '../db/database';
+import { getMonthlyPayments, getPaymentSettings } from '../db/monthlyPaymentsDb';
+
+const NO_PAYMENT_SETTINGS = { groupColors: {}, budgets: [] };
 
 // Completa los nombres de cuenta en los movimientos de versiones anteriores.
 // Si falla, la app arranca igual con los datos como están y lo reintenta en el
@@ -34,27 +37,37 @@ const backfillLoanScheduleOrContinue = async () => {
   }
 };
 
-// Carga cuentas, categorías, préstamos y transacciones desde IndexedDB
-// y los expone a toda la app junto con `refresh` para recargarlos.
+// Carga cuentas, categorías, préstamos, transacciones y pagos del mes desde
+// IndexedDB y los expone a toda la app junto con `refresh` para recargarlos.
+// `hasStartupError` avisa que la base no se pudo abrir: sin eso la app se vería
+// vacía, como si los datos se hubieran perdido.
 export function FinancesProvider({ children }) {
   const [isLoading, setIsLoading] = useState(true);
+  const [hasStartupError, setHasStartupError] = useState(false);
   const [accounts, setAccounts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loans, setLoans] = useState([]);
   const [transactions, setTransactions] = useState([]);
+  const [monthlyPayments, setMonthlyPayments] = useState([]);
+  const [paymentSettings, setPaymentSettings] = useState(NO_PAYMENT_SETTINGS);
 
   const loadData = useCallback(async () => {
     try {
-      const [accountsData, categoriesData, loansData, transactionsData] = await Promise.all([
-        getAccounts(),
-        getCategories(),
-        getLoans(),
-        getTransactions({}),
-      ]);
+      const [accountsData, categoriesData, loansData, transactionsData, paymentsData, paymentSettingsData] =
+        await Promise.all([
+          getAccounts(),
+          getCategories(),
+          getLoans(),
+          getTransactions({}),
+          getMonthlyPayments(),
+          getPaymentSettings(),
+        ]);
       setAccounts((accountsData || []).sort((a, b) => a.name.localeCompare(b.name)));
       setCategories((categoriesData || []).sort((a, b) => a.name.localeCompare(b.name)));
       setLoans(loansData || []);
       setTransactions(transactionsData || []);
+      setMonthlyPayments(paymentsData || []);
+      setPaymentSettings(paymentSettingsData);
     } catch (error) {
       console.error('Error loading data:', error);
     }
@@ -69,8 +82,16 @@ export function FinancesProvider({ children }) {
   };
 
   const initialize = useCallback(async () => {
+    let db;
     try {
-      const db = await initDB();
+      db = await initDB();
+    } catch (error) {
+      console.error('Error al abrir la base de datos:', error);
+      setHasStartupError(true);
+      setIsLoading(false);
+      return;
+    }
+    try {
       await seedInitialData(db);
       await backfillNamesOrContinue();
       await backfillLoanScheduleOrContinue();
@@ -92,7 +113,17 @@ export function FinancesProvider({ children }) {
     initialize();
   }, [initialize]);
 
-  const value = { isLoading, accounts, categories, loans, transactions, refresh };
+  const value = {
+    isLoading,
+    hasStartupError,
+    accounts,
+    categories,
+    loans,
+    transactions,
+    monthlyPayments,
+    paymentSettings,
+    refresh,
+  };
 
   return <FinancesContext.Provider value={value}>{children}</FinancesContext.Provider>;
 }

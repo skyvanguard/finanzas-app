@@ -55,6 +55,11 @@ const THEME_COLOR_PALETTE = [
 
 const DEFAULT_WALLPAPER = { image: null, brightness: 50 };
 
+const IMPORT_QUESTION = '¿Reemplazar todos los datos actuales con este backup?';
+// Un backup de antes de los pagos del mes no trae esa lista: la que había se conserva.
+const IMPORTED_KEEPING_PAYMENTS =
+  'Datos importados correctamente.\n\nEl backup es de una versión anterior y no trae pagos del mes: se conservó la lista que tenías. Los pagos que habías registrado con un movimiento vuelven a quedar pendientes, porque los movimientos ahora son los del backup.';
+
 // La foto de fondo se achica antes de guardarla: guardada tal cual ocupa varios MB
 // en IndexedDB y en cada backup.
 const WALLPAPER_MAX_SIDE_PX = 1600;
@@ -251,7 +256,7 @@ export default function Settings({ accounts = [], categories = [], transactions 
     const file = input.files?.[0];
     if (!file) return;
 
-    const isConfirmed = await confirmDialog('¿Reemplazar todos los datos actuales con este backup?', {
+    const isConfirmed = await confirmDialog(IMPORT_QUESTION, {
       confirmLabel: 'Reemplazar',
       isDanger: true,
     });
@@ -263,9 +268,9 @@ export default function Settings({ accounts = [], categories = [], transactions 
     setIsImporting(true);
     try {
       const text = await file.text();
-      await importData(text);
+      const { keptMonthlyPayments } = await importData(text);
       // Se espera a que cierre el aviso: la recarga se lo llevaría puesto.
-      await alertDialog('Datos importados correctamente');
+      await alertDialog(keptMonthlyPayments ? IMPORTED_KEEPING_PAYMENTS : 'Datos importados correctamente');
       // Recarga completa para aplicar tema, fondo y datos importados. Sin esto, el
       // fondo viejo que queda en pantalla podía pisar al importado al tocar el brillo.
       await reloadApp();
@@ -281,7 +286,7 @@ export default function Settings({ accounts = [], categories = [], transactions 
   // Borra los movimientos pero no toca los saldos: son el dinero real de cada cuenta.
   const handleResetTransactions = async () => {
     const wantsToDelete = await confirmDialog(
-      '¿Eliminar TODAS las transacciones? Los saldos de tus cuentas no cambian.',
+      '¿Eliminar TODAS las transacciones? Los saldos de tus cuentas no cambian.\n\nLos pagos del mes que registraste con un movimiento vuelven a quedar pendientes.',
       { confirmLabel: 'Eliminar todo', isDanger: true },
     );
     if (!wantsToDelete) return;

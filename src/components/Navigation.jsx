@@ -1,4 +1,4 @@
-import { CreditCard, House, Receipt, Settings, Tag, Wallet } from 'lucide-react';
+import { House, ListChecks, Receipt, Settings, Tag, Wallet } from 'lucide-react';
 
 // Secciones de la barra de navegación inferior.
 const NAV_ITEMS = [
@@ -6,7 +6,8 @@ const NAV_ITEMS = [
   { id: 'transactions', label: 'Historial', icon: Receipt },
   { id: 'accounts', label: 'Cuentas', icon: Wallet },
   { id: 'categories', label: 'Categ.', icon: Tag },
-  { id: 'loans', label: 'Préstamos', icon: CreditCard },
+  // La vista conserva el id `loans`: ahí están los pagos del mes y los préstamos.
+  { id: 'loans', label: 'Pagos', icon: ListChecks },
   { id: 'settings', label: 'Ajustes', icon: Settings },
 ];
 
