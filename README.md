@@ -7,6 +7,11 @@ App Android de finanzas personales para Paraguay. Funciona sin internet y guarda
 - **Cuentas en guaraníes y en dólares.** Cada cuenta tiene su moneda; los montos nunca se convierten y los totales se muestran por moneda.
 - **Movimientos:** ingresos, gastos y transferencias entre cuentas.
 - **Subdivisiones** dentro de una cuenta, para separar el dinero por destino.
+- **Pagos del mes:** la lista de lo que se paga todos los meses (alquiler, luz, internet).
+  - Tildar un pago registra el gasto o la transferencia en la cuenta; destildarlo lo deshace. También se puede solo marcar.
+  - Cada mes empieza sin tildes y los meses anteriores quedan para consultar.
+  - Muestra cuánto falta pagar, el total abonado y lo que queda del disponible del mes.
+  - Las cuotas de los préstamos aparecen solas en la lista.
 - **Préstamos** con pago de cuotas, la fecha de la próxima y aviso de las atrasadas.
 - **Categorías** de ingresos y gastos, con gastos fijos.
 - **Extractos en PDF** por día, semana, mes, año o un rango elegido, de todas las cuentas o de una sola.
@@ -23,6 +28,7 @@ App Android de finanzas personales para Paraguay. Funciona sin internet y guarda
 - **Los datos entran y salen solo cuando el usuario quiere:**
   - «Exportar Backup» genera un archivo y abre el menú de compartir de Android;
   - «Importar Backup» lee un archivo que el usuario elige;
+  - «Traer la lista de la app Pagos Mensuales» lee, del mismo modo, el respaldo de esa otra app;
   - «Descarga de extracto» arma el PDF en el propio teléfono y lo entrega igual que el backup.
 - **Sin datos de fábrica.** Una instalación nueva arranca con una cuenta de efectivo y categorías de ejemplo.
 
